@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { readOnlyExternal, type ToolDef } from "@nordio/server-kit";
+import { readOnlyExternal, type ToolDef } from "../kit.js";
 import { brregGet, buildUrl, DEEP_PAGE_CEILING, type Result } from "../http.js";
 import { naceCode, kommunenummer, organisasjonsform } from "../schemas.js";
 import { lookupRetired, isVatExemptSector, normalise } from "../nace.js";

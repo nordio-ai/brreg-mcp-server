@@ -5,6 +5,33 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · [SemVer](htt
 
 ## [Unreleased]
 
+### Changed
+- **MCP wiring moved from the house `server-kit` to [`fastmcp`](https://github.com/punkpeye/fastmcp) 4.4.0.**
+  No tool, schema, guard, hint or fixture changed — the four tools, `instructions`, the
+  `brreg://reference` resource, the due-diligence prompt and `--mock`/`MOCK=1` behave identically,
+  and the whole test suite carried over. What moved is registration and transport.
+  - `buildTools()` still returns a plain `ToolDef[]` — the seam the tests read. fastmcp registers
+    imperatively (`addTool` per tool), so `buildServer()` loops over that array and adapts at the
+    boundary rather than keeping a second list.
+  - `src/kit.ts` is new: the `ToolDef`/`ResourceDef`/`PromptDef` vocabulary and the annotation
+    constants that used to come from server-kit. fastmcp supplies a transport and a registrar, not
+    a vocabulary.
+  - `assertServerInvariants` (brand-free server name, mandatory safety class, verb-prefix ↔
+    annotation agreement) was ported into `src/server.ts`. fastmcp has no equivalent, so the guard
+    would otherwise have left silently with the dependency it happened to live in. It is now driven
+    directly by `tests/invariants.test.ts`, which plants each violation.
+  - zod stays at **3.25.76**. fastmcp accepts it via Standard Schema (`~standard`), and its
+    schema→JSON Schema chain routes zod 3 through `zod-to-json-schema`. Verified on the wire.
+  - **Shipped-tree cost:** the production-only install grew from 95 packages (~25 MB) to 154
+    (~47 MB). `npm audit --omit=dev --audit-level=low` still reports 0 vulnerabilities.
+
+### Removed
+- **`src/cli.ts`** and the `brreg` bin entry, the `cli` npm script, and `doctor`/`self-test` with it.
+- **`skills/brreg/SKILL.md`** and the `skills/` directory.
+- `tests/cli.test.ts` — three of its five cases tested `doctor()`/`selfTest()` and died with the CLI.
+  The other two never tested the CLI at all (they test `buildTools()`, the seam) and were moved into
+  `tests/wiring.test.ts` rather than deleted alongside their neighbours.
+
 ### Added
 - **Four tools** over Brønnøysundregistrene: `get_units`, `search_units`, `get_roles`, `get_financials`.
   All read-only, all bulk-by-array (`orgnrs[]`) with per-item partial success.

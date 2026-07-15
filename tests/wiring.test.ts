@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync, unlinkSync, mkdtempSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
-import { buildServer, makeLookupOrgForm } from "../src/server.js";
+import { buildServer, buildTools, makeLookupOrgForm } from "../src/server.js";
 import { fetchFinancials } from "../src/tools/financials.js";
 import { makeFinancialsTool } from "../src/tools/financials.js";
 import { makeSearchTool } from "../src/tools/search.js";
@@ -203,6 +203,34 @@ describe("[fixture] the real server wiring", () => {
     if (fin.status !== "ok") throw new Error("expected ok");
     expect(fin.data.status).toBe("not_applicable");
     expect(seen.some((u) => u.includes("regnskapsregisteret"))).toBe(false);
+  });
+});
+
+/**
+ * These two cases came from `tests/cli.test.ts`, which was deleted with `src/cli.ts` in the fastmcp
+ * migration. Three of its five cases tested `doctor()`/`selfTest()` and died with the CLI; these
+ * two never tested the CLI at all — they test `buildTools()`, the seam, which is still here and is
+ * still what `buildServer()` registers. Deleting them along with the file would have dropped live
+ * coverage for a reason that only applied to their neighbours.
+ */
+describe("[fixture] buildTools — the seam buildServer registers", () => {
+  it("is the ONE list, and every entry is dispatchable", () => {
+    const names = buildTools().map((t) => t.name).sort();
+    expect(names).toEqual(["get_financials", "get_roles", "get_units", "search_units"]);
+    for (const t of buildTools()) {
+      expect(t.handler, `${t.name} needs a handler`).toBeTypeOf("function");
+      expect(t.inputSchema, `${t.name} needs a schema — zod is the only validation authority`).toBeTruthy();
+    }
+  });
+
+  it("buildTools({mock}) threads the mock socket into every tool", async () => {
+    // The mock must swap the SOCKET, not the code path. If a tool ignored fetchImpl it would hit
+    // live brreg from a hermetic test — which is exactly how `deps`-as-`statementType` once did.
+    const t = buildTools({ mock: true }).find((x) => x.name === "get_units")!;
+    const res: any = await t.handler({ orgnrs: ["918035443"] } as any, { mock: true } as any);
+    const body = JSON.parse(res.content[0].text);
+    // MOCK HOLDING AS offline vs DENTAL NORCO I AS live — the name proves which socket answered.
+    expect(JSON.stringify(body)).toContain("MOCK");
   });
 });
 

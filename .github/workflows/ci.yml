@@ -50,7 +50,9 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci --ignore-scripts
       # The tree that actually ships to a Desktop user who cannot audit it: zero tolerance.
-      # Two runtime deps (server-kit + zod), so this is a bar we can actually hold.
+      # Two direct runtime deps (fastmcp + zod) — but fastmcp is not server-kit's size: the
+      # production-only tree went from 95 packages (~25 MB) to 154 (~47 MB) when the server moved
+      # onto it. `--audit-level=low` is still held; it is just a bigger surface to hold it over.
       - name: dependency audit — shipped tree
         run: npm audit --omit=dev --audit-level=low
       # Dev tooling can't reach a user, but a red audit that everyone ignores is worse than none.

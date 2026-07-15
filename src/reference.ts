@@ -1,4 +1,4 @@
-import type { ResourceDef, PromptDef } from "@nordio/server-kit";
+import type { ResourceDef, PromptDef } from "./kit.js";
 import { RETIRED, NACE_SOURCE_URL, NACE_SOURCE_NAME, NACE_ENTRY_COUNT } from "./nace.js";
 import { ROLE_CODES } from "./tools/roles.js";
 

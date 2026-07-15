@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { readOnlyExternal, type ToolDef } from "@nordio/server-kit";
+import { readOnlyExternal, type ToolDef } from "../kit.js";
 import { brregGet, buildUrl, fanOut, seg, type ItemResult, type Result } from "../http.js";
 import { orgnr } from "../schemas.js";
 

@@ -46,23 +46,17 @@ npm run dev:mock          # real offline mode — no network, every guard live
 
 `--mock` is not a stub: it swaps the socket, not the code path, and its dataset **is** the register's traps (a USD filer, a holding company with no revenue line, an ENK, a dissolved unit, a 410, a retired NACE code). Everything on this page reproduces offline.
 
-## ⌨️ CLI
+## 🧩 One surface
 
-The same handlers the MCP registers, over argv — `src/cli.ts` dispatches the identical `buildTools()` array, so a finding from one surface holds for the other.
+The MCP server is the whole product. `buildTools()` in `src/server.ts` builds the four tools as a
+plain array, and `buildServer()` registers exactly that array on [fastmcp](https://github.com/punkpeye/fastmcp) —
+so the schemas, hint text and handlers a test reads are literally the ones the wire serves.
 
-```bash
-brreg get_units --orgnrs 923609016
-brreg search_units --nace 96.02 --kommune 0301     # watch it catch the retired code
-brreg get_financials --orgnrs 918035443
-brreg reference                                     # field glossary + statutory sources
-brreg self-test --mock                              # proves the install works offline
-```
-
-stdout is one JSON object (with `elapsed_sec`); diagnostics on stderr; usage errors exit **2**, upstream failures exit **1**. `--orgnrs a --orgnrs b` and `--orgnrs a,b` both work — bulk is the intended shape.
-
-## 📚 Skill
-
-`skills/brreg/SKILL.md` carries the domain knowledge an agent can't infer from a successful response — which silences are meaningful and which plausible number is wrong. The tools' guards always fire; the skill is what lets an agent go past the four tools when the question needs it.
+An earlier version shipped two more surfaces: a `brreg` CLI over the same handlers, and a
+`skills/brreg/SKILL.md`. Both were removed when the server moved off the house server-kit onto
+fastmcp — the connector is packaged as a `.mcpb` for stdio clients, and neither surface was reached
+that way. The eval's arm-C transport (`eval/brreg-cli.mjs`) moved to the knowledge-base as the
+frozen record of that experiment.
 
 ## 🖥️ Claude Desktop
 

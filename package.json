@@ -5,8 +5,7 @@
   "license": "MIT",
   "type": "module",
   "bin": {
-    "brreg-mcp": "dist/stdio.js",
-    "brreg": "dist/cli.js"
+    "brreg-mcp": "dist/stdio.js"
   },
   "files": [
     "dist"
@@ -17,7 +16,6 @@
   "scripts": {
     "dev": "tsx src/stdio.ts",
     "dev:mock": "tsx src/stdio.ts --mock",
-    "cli": "tsx src/cli.ts",
     "inspect": "MOCK=1 npx @modelcontextprotocol/inspector tsx src/stdio.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.check.json",
@@ -26,7 +24,7 @@
     "nace:build": "node bin/build-nace.mjs > src/nace-table.ts"
   },
   "dependencies": {
-    "@nordio/server-kit": "0.8.0",
+    "fastmcp": "4.4.0",
     "zod": "3.25.76"
   },
   "devDependencies": {

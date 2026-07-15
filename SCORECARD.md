@@ -42,7 +42,7 @@ accordingly**, and re-run `/mcp-factory:score` rather than believing it.
 |---|---|---|
 | ✅ | No secrets via argv | None exist. brreg is public, keyless. |
 | ✅ | No secrets in logs/errors | Stronger than required: upstream error bodies **never surfaced verbatim** — 400s echo the query, which can carry a name. Tested. |
-| ✅ | Nothing to stdout on stdio | `runStdio` + server-kit logger → stderr. Lint-verified. |
+| ✅ | Nothing to stdout on stdio | fastmcp stdio transport + `kit.ts` logger → stderr. **Proven, not lint-verified**: `tests/invariants.test.ts` drives a real stdio session and fails if any stdout line is not a JSON-RPC frame (verified by planting a `process.stdout.write` in the logger). Note fastmcp's own default logger is `console` (stdout-bound); `buildServer` passes the stderr logger explicitly. |
 | N/A | **[remote]** auth/token/consent | No auth surface. Genuinely empty, not deferred. |
 | N/A | **[write]** destructive gating | Read-only; brreg has no write API. |
 | ✅ | Deps pinned + lockfile | Exact pins, no carets. Shipped tree: **0 vulns at any severity**. |
@@ -78,7 +78,7 @@ accordingly**, and re-run `/mcp-factory:score` rather than believing it.
 | ✅ | Bulk by array | `orgnrs[]`, per-item partial success, dedupes refs. |
 | ✅ | **Freshness / erasure** | **Broken and restored.** A memo `Map` shipped labelled *"request-scoped… NOT a cache"*: it was neither (`buildServer` runs once per process; nothing deleted entries). **Proven breach** — ENK resolved → brreg 410s → next call made **zero** upstream requests. It passed a guard that greps `src/` for the word `Cache`. Deleted; `fanOut` already deduped. The guard is now a behaviour test through the real wiring, **verified to fail when the Map is reintroduced**. |
 | N/A | Delta primitive | Cut with reasons. |
-| ✅ | Structured logs `ts`/`level`/`duration_ms` | server-kit instrumentation. |
+| ✅ | Structured logs `ts`/`level`/`duration_ms` | `kit.ts` `createLogger` + the `execute` wrapper in `server.ts`. fastmcp logs no tool calls of its own, so this instrumentation is the only source. |
 | ✅ | No state, never cwd | No config, cache, ledger or disk write. Enforced by test. |
 | N/A | Token lifecycle | No tokens. |
 
@@ -114,11 +114,11 @@ detect a missing shape.*
 | | Line | Notes |
 |---|---|---|
 | ✅ | Output contract | JSON-only stdout + `elapsed_sec`; diagnostics stderr; usage errors exit 2, upstream failures exit 1. |
-| ✅ | `doctor` + `self-test` | `self-test` runs 4 cases offline through the real handlers. Its non-vacuity is **tested**: `tests/cli.test.ts` empties the retired-NACE table and asserts it goes red. |
+| ❌ | `doctor` + `self-test` | **Removed** with `src/cli.ts` in the fastmcp migration — both were CLI verbs and there is no CLI. The offline proof they provided now runs in CI instead: `tests/invariants.test.ts` boots the real server over stdio with `--mock` and asserts the four tools answer. |
 | ✅ | Epistemic status | The financials union (`filed` / `filed_no_revenue_line` / `not_filed` / `not_applicable`) *is* the epistemic status. |
 | N/A | Destructive verbs | Read-only; brreg has no write API. |
 | N/A | Batch ledger | No state, deliberately (410 = purge). Bulk is `--orgnrs a,b`. |
-| ✅ | SKILL.md contract | `skills/brreg/SKILL.md` — "parse the JSON", batch guardrails, uncertainty. **Written fresh**, sharing no provenance with `eval/SKILL.md` (which is arm B's control, headed *"written to WIN"*, and must never ship as the skill). |
+| ❌ | SKILL.md contract | **Removed** in the fastmcp migration — `skills/` is gone. The domain knowledge it carried is not lost: it lives in `instructions` and the `brreg://reference` resource, which every MCP client reads without needing a skill runtime. |
 | ✅ | README↔verb parity | `readme-parity.sh` → ✅ 4 (after fixing the gate that couldn't see this repo). |
 
 ## 8. Distribution & packaging (§7a, §13) — applies to every shape
@@ -130,8 +130,8 @@ detect a missing shape.*
 | ✅ | **Every path in `files` exists** | **Was ❌ while unscored.** `files: ["dist","server.json"]` — `server.json` never existed, anywhere. npm doesn't error on that; it ships without it, silently. Now `["dist"]`, and the lint checks every path. |
 | ✅ | `dependabot.yml` present | **Was ❌.** Deps are pinned *exactly*, which §1 graded ✅ "0 vulns" — but exact pins with no Dependabot are frozen forever, so that ✅ was decaying with nothing to say so. |
 | ✅ | `.mcpb` packs prod-only | `bin/bundle.mjs` stages `--omit=dev` and refuses to pack if dev tooling or a platform-specific binary is present. |
-| ✅ | **CLI surface** (§7a) | **Was ❌.** `src/cli.ts` dispatches `buildTools()` — the identical array `buildServer()` registers, asserted by a test. |
-| ✅ | **Skill surface** (§7a) | **Was ❌.** `skills/brreg/SKILL.md`. |
+| ❌ | **CLI surface** (§7a) | **Removed** in the fastmcp migration. `buildTools()` survives as the seam — it is still the one array `buildServer()` registers and still what the tests read — but the MCP server is now the only surface consuming it. |
+| ❌ | **Skill surface** (§7a) | **Removed** in the fastmcp migration. See SKILL.md contract above. |
 
 ---
 
