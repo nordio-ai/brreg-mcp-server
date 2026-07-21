@@ -167,6 +167,25 @@ describe("[fixture] non-person role attributes", () => {
   });
 });
 
+describe("[fixture] get_roles — mellomnavn (declared in RawRoles, never mapped)", () => {
+  it("maps mellomnavn onto role.person when include_persons is on", () => {
+    const out = mapRoles(AS_ROLES, true);
+    const lede = out.roles.find((r) => r.code === "LEDE");
+    expect(lede?.person?.mellomnavn).toBe("Berg");
+  });
+
+  it("mellomnavn is absent, not null, when there is none (Ola has no mellomnavn in the fixture)", () => {
+    const out = mapRoles(AS_ROLES, true);
+    const dagl = out.roles.find((r) => r.code === "DAGL");
+    expect(dagl?.person?.mellomnavn).toBeUndefined();
+  });
+
+  it("mellomnavn is gated by include_persons like every other person field", () => {
+    const json = JSON.stringify(mapRoles(AS_ROLES, false));
+    expect(json).not.toContain("Berg");
+  });
+});
+
 describe("[fixture] get_roles — the runtime fnr guard (fetchRoles, not just mapRoles)", () => {
   /**
    * mapRoles() being fnr-clean proves the mapper is safe; it does not prove the SERVED response is,

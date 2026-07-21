@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { mapUnit } from "../src/tools/units.js";
 import { mapRegnskap } from "../src/tools/financials.js";
+import { mapRoles } from "../src/tools/roles.js";
 import {
   EQUINOR_FULL,
   SUBUNIT_FULL,
@@ -9,6 +10,7 @@ import {
   TVANGSOPPLOST_UNIT,
 } from "./fixtures/enheter.js";
 import { EQUINOR_USD } from "./fixtures/regnskap.js";
+import { AS_ROLES } from "./fixtures/roller.js";
 
 /**
  * [fixture] Upstream-vs-exposed parity.
@@ -198,5 +200,102 @@ describe("[fixture] every upstream leaf is mapped or explicitly excluded — fin
       return !field || !mapped.has(field);
     });
     expect(dropped, `unmapped upstream leaves: ${dropped.join(", ")}`).toEqual([]);
+  });
+});
+
+/**
+ * [fixture] /roller had no upstream-vs-exposed guard at all — this is exactly why `mellomnavn` sat
+ * declared in RawRoles.person.navn and unmapped until this task. Same rule as every guard above: an
+ * unmapped upstream field needs a reason a reviewer can check independently, not a shrug.
+ *
+ * /roller nests two levels deep per role entry (`person.navn`, `enhet`), each independently
+ * allowlisted and independently renamed — shallow enough to diff per level rather than flattening
+ * the whole tree to dotted paths the way the financials guard above does.
+ *
+ * Person fields are checked WITH include_persons:true, not excluded from the guard. They are
+ * exposed data gated by a flag, not dropped data (see the DECISION note in src/tools/roles.ts) —
+ * modelling that honestly means asking "when persons ARE requested, does every field brreg sends
+ * survive the allowlist", not carving person fields out of the check. The include_persons:false
+ * total blackout is proven separately, in tests/roles.test.ts.
+ */
+const KNOWN_UNMAPPED_ROLES = new Set([
+  // `type.kode` becomes `code`; `type.beskrivelse` is superseded by `description`, which
+  // ROLE_CODES overrides for known codes (see ROLE_CODES in src/tools/roles.ts) — description is
+  // always populated, from one source or the other, so the raw field's information is never
+  // dropped, just not always verbatim. Checked for truthiness below instead of exact matching.
+  "type.beskrivelse",
+  // `navn` is the object `fornavn`/`mellomnavn`/`etternavn` are flattened out of — the raw
+  // container disappears, its three leaves don't.
+  "person.navn",
+]);
+
+describe("[fixture] every upstream field is mapped or explicitly excluded — /roller", () => {
+  const out = mapRoles(AS_ROLES, true);
+
+  it("DAGL entry (a person, no mellomnavn): every raw leaf is mapped or excluded", () => {
+    const group = AS_ROLES.rollegrupper[0]!;
+    const entry = group.roller[0]! as any; // union across role shapes (person vs enhet) — test-only
+    const role = out.roles.find((r) => r.code === "DAGL")!;
+
+    const raw: Record<string, unknown> = {
+      "type.kode": entry.type!.kode,
+      "type.beskrivelse": entry.type!.beskrivelse,
+      avregistrert: entry.avregistrert,
+      rekkefolge: entry.rekkefolge,
+      "person.navn": entry.person!.navn,
+      "person.navn.fornavn": entry.person!.navn!.fornavn,
+      "person.navn.etternavn": entry.person!.navn!.etternavn,
+      "person.fodselsdato": entry.person!.fodselsdato,
+      "person.erDoed": entry.person!.erDoed,
+    };
+    const dropped = Object.keys(raw).filter((path) => {
+      if (KNOWN_UNMAPPED_ROLES.has(path)) return false;
+      if (path === "type.kode") return role.code !== raw[path];
+      if (path === "avregistrert") return role.avregistrert !== raw[path];
+      if (path === "rekkefolge") return role.rekkefolge !== raw[path];
+      if (path === "person.navn.fornavn") return role.person?.fornavn !== raw[path];
+      if (path === "person.navn.etternavn") return role.person?.etternavn !== raw[path];
+      if (path === "person.fodselsdato") return role.person?.fodselsdato !== raw[path];
+      if (path === "person.erDoed") return role.person?.erDoed !== raw[path];
+      return false;
+    });
+    expect(dropped, `unmapped upstream leaves: ${dropped.join(", ")}`).toEqual([]);
+    expect(role.description, "description must be populated from ROLE_CODES or type.beskrivelse").toBeTruthy();
+
+    // Group-level fields (not on the entry itself — from the enclosing rollegrupper).
+    expect(role.group).toBe(group.type!.kode);
+    expect(role.sistEndret).toBe(group.sistEndret);
+  });
+
+  it("LEDE entry (a person, WITH mellomnavn): mellomnavn survives the allowlist", () => {
+    const group = AS_ROLES.rollegrupper[1]!;
+    const entry = group.roller[0]! as any; // union across role shapes (person vs enhet) — test-only
+    const role = out.roles.find((r) => r.code === "LEDE")!;
+    expect(role.person?.mellomnavn, "mellomnavn dropped by mapRoles()").toBe(entry.person!.navn!.mellomnavn);
+  });
+
+  it("REVI entry (an organisation, not a person): every raw leaf is mapped or excluded", () => {
+    const group = AS_ROLES.rollegrupper[2]!;
+    const entry = group.roller[0]! as any; // union across role shapes (person vs enhet) — test-only
+    const role = out.roles.find((r) => r.code === "REVI")!;
+
+    const raw: Record<string, unknown> = {
+      avregistrert: entry.avregistrert,
+      rekkefolge: entry.rekkefolge,
+      "enhet.organisasjonsnummer": entry.enhet!.organisasjonsnummer,
+      "enhet.navn": entry.enhet!.navn,
+    };
+    const expectedNavn = Array.isArray(entry.enhet!.navn) ? entry.enhet!.navn.join(" ") : entry.enhet!.navn;
+
+    expect(role.organisation, "enhet role should map to role.organisation").toBeDefined();
+    // enhet.organisasjonsnummer renames to organisation.orgnr; enhet.navn stays organisation.navn.
+    expect(role.organisation?.orgnr, "enhet.organisasjonsnummer dropped").toBe(
+      raw["enhet.organisasjonsnummer"],
+    );
+    expect(role.organisation?.navn, "enhet.navn dropped").toBe(expectedNavn);
+    expect(role.avregistrert).toBe(raw.avregistrert);
+    expect(role.rekkefolge).toBe(raw.rekkefolge);
+    // person must stay absent — REVI's subject is an organisation, not a person.
+    expect(role.person).toBeUndefined();
   });
 });

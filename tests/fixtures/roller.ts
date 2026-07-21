@@ -37,7 +37,9 @@ export const AS_ROLES = {
         {
           type: { kode: "LEDE", beskrivelse: "Styrets leder" },
           person: {
-            navn: { fornavn: "Kari", etternavn: "Testesen" },
+            // mellomnavn present here on purpose (not on the DAGL entry above) — proves it maps
+            // without disturbing the DAGL toEqual() assertions elsewhere in roles.test.ts.
+            navn: { fornavn: "Kari", mellomnavn: "Berg", etternavn: "Testesen" },
             fodselsdato: "1965-05-05",
             erDoed: false,
           },

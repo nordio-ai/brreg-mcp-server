@@ -52,6 +52,7 @@ export type RoleCode = keyof typeof ROLE_CODES;
 
 export interface RolePerson {
   fornavn?: string;
+  mellomnavn?: string;
   etternavn?: string;
   /** Gated behind include_persons, same as the name — see the DECISION note above. */
   fodselsdato?: string;
@@ -160,6 +161,7 @@ export function mapRoles(raw: RawRoles, includePersons: boolean): Roles {
       if (includePersons && r.person?.navn) {
         role.person = {
           fornavn: r.person.navn.fornavn,
+          mellomnavn: r.person.navn.mellomnavn,
           etternavn: r.person.navn.etternavn,
           fodselsdato: r.person.fodselsdato,
           erDoed: r.person.erDoed,
