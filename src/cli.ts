@@ -22,6 +22,7 @@ import { z } from "zod";
 import { buildTools } from "./server.js";
 import { instructions } from "./instructions.js";
 import { referenceResource } from "./reference.js";
+import { containsFnrShape } from "./tools/roles.js";
 
 const started = Date.now();
 const elapsed = () => Math.round((Date.now() - started) / 100) / 10;
@@ -146,10 +147,25 @@ export async function selfTest(): Promise<{ ok: boolean; passed: number; failed:
         );
       },
     ],
-    ["get_roles omits persons by default", async () => {
-      const r = await call("get_roles", { orgnrs: ["918035443"] });
-      return !JSON.stringify(r).includes("fodselsdato");
-    }],
+    [
+      // DECISION (Frank, 2026-07-21): include_persons:true now returns fodselsdato/erDoed
+      // alongside the name — the OLD invariant ("never returns fodselsdato") is no longer true
+      // and asserting it would itself be the misdescribing-tool defect eval run 1 caught. The
+      // invariant that must survive is: (1) the flag OFF is a total blackout, and (2) the fnr
+      // value-shape scan still fires even with persons ON.
+      "get_roles: include_persons:false is a total person blackout, and the fnr scan holds when persons are ON",
+      async () => {
+        const off = await call("get_roles", { orgnrs: ["918035443"] });
+        const offJson = JSON.stringify(off);
+        const blackout =
+          !offJson.includes("fodselsdato") && !offJson.includes("erDoed") && !offJson.includes("\"person\"");
+
+        const on = await call("get_roles", { orgnrs: ["918035443"], include_persons: true });
+        const fnrClean = !containsFnrShape(on);
+
+        return blackout && fnrClean;
+      },
+    ],
   ];
   let failed = 0;
   for (const [name, fn] of cases) {

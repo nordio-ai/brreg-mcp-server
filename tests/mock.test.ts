@@ -61,17 +61,23 @@ describe("[fixture] --mock needs no network and still exercises every guard", ()
     expect(holding.data.sumEiendeler).toBe(6934038000);
   });
 
-  it("mock role payloads carry fodselsdato — so the allowlist is genuinely tested, not bypassed", async () => {
+  it("mock role payloads carry fodselsdato — gated by include_persons, not dropped outright", async () => {
     // The raw mock data has it...
     const raw = await mockFetch(new URL("https://data.brreg.no/enhetsregisteret/api/enheter/923609016/roller"));
     expect(JSON.stringify(await raw.json())).toContain("fodselsdato");
 
-    // ...and it still never reaches the output.
-    const res = await fetchRoles("923609016", true, M);
-    if (res.status !== "ok") throw new Error("expected ok");
-    const json = JSON.stringify(res.data);
-    expect(json).not.toContain("fodselsdato");
-    expect(json).not.toContain("erDoed");
+    // ...and reaches the output ONLY when include_persons is on (DECISION: Frank, 2026-07-21).
+    const withPersons = await fetchRoles("923609016", true, M);
+    if (withPersons.status !== "ok") throw new Error("expected ok");
+    const onJson = JSON.stringify(withPersons.data);
+    expect(onJson).toContain("fodselsdato");
+    expect(onJson).toContain("erDoed");
+
+    const withoutPersons = await fetchRoles("923609016", false, M);
+    if (withoutPersons.status !== "ok") throw new Error("expected ok");
+    const offJson = JSON.stringify(withoutPersons.data);
+    expect(offJson).not.toContain("fodselsdato");
+    expect(offJson).not.toContain("erDoed");
   });
 
   it("ENK: not_applicable for financials, INNH for roles", async () => {

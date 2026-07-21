@@ -11,12 +11,21 @@ import { orgnr } from "../schemas.js";
  * Name + date of birth. That is a quasi-identifier, not a name — and it is one unauthenticated
  * call away for every director in Norway.
  *
- * Two defaults do the work:
+ * One default does the work:
  *   - `include_persons` defaults FALSE. A 13k-company scan runs on role STRUCTURE (is there a daglig
- *     leder? how big is the board?) at zero PII cost. Names are fetched for the handful that qualify.
- *     Data minimisation as a schema default is the only form of it that survives contact with an agent.
- *   - Birth data is dropped ALWAYS, even with include_persons:true. `include_persons` gates names;
- *     fodselsdato has no lead-gen use case and is a materially stronger identifier.
+ *     leder? how big is the board?) at zero PII cost. Names — and now birth data — are fetched only
+ *     for the handful of companies that qualify. Data minimisation as a schema default is the only
+ *     form of it that survives contact with an agent.
+ *
+ * DECISION (Frank, repo owner, 2026-07-21): "all data that api provides is accepted." fodselsdato and
+ * erDoed are exposed alongside navn, gated behind the SAME include_persons flag — not a separate
+ * control. include_persons:false must remain a TOTAL blackout: no name, no birth date, no death flag.
+ * The flag is the whole privacy control; if anything leaks past it, the control is gone.
+ *
+ * What never ships, regardless of include_persons: fødselsnummer (the actual national ID number).
+ * brreg's /roller does not publish it — but looksLikeFnr()/containsFnrShape() below scan for it
+ * unconditionally anyway, because it is a materially stronger identifier than a birth date and a
+ * denylist only catches the fields we already thought of.
  *
  * The filter is an ALLOWLIST — we name what may leave. A denylist ("strip fodselsnummer") fails the
  * day brreg adds a field, and it never protected against fodselsdato, which was there all along.
@@ -42,15 +51,25 @@ export type RoleCode = keyof typeof ROLE_CODES;
 export interface RolePerson {
   fornavn?: string;
   etternavn?: string;
+  /** Gated behind include_persons, same as the name — see the DECISION note above. */
+  fodselsdato?: string;
+  /** Gated behind include_persons, same as the name — see the DECISION note above. */
+  erDoed?: boolean;
 }
 export interface Role {
   code: string;
   description?: string;
   group?: string;
-  /** Present only with include_persons:true. NEVER carries fodselsdato/erDoed. */
+  /** Present only with include_persons:true — absent entirely, not null, when the flag is off. */
   person?: RolePerson;
   /** REVI/REGN are organisations — a role's subject is not always a natural person. */
   organisation?: { orgnr?: string; navn?: string };
+  /** false = currently holds the role; true = registered then removed. Absent entirely until now. */
+  avregistrert?: boolean;
+  /** brreg's ordering within a role group — 0 is the principal holder. */
+  rekkefolge?: number;
+  /** Last change to the ROLE GROUP (not the individual role), from rollegrupper[].sistEndret. */
+  sistEndret?: string;
 }
 export interface Roles {
   roles: Role[];
@@ -65,10 +84,12 @@ export interface Roles {
   };
 }
 
-/** Raw shape verified live. `person` absent for organisation roles (REVI). */
+/** Raw shape verified live (2026-07-14, re-verified 2026-07-21). `person` absent for organisation roles (REVI). */
 interface RawRoles {
   rollegrupper?: Array<{
     type?: { kode?: string; beskrivelse?: string };
+    /** Last change to this GROUP — re-electing the whole board bumps this, not each member's row. */
+    sistEndret?: string;
     roller?: Array<{
       type?: { kode?: string; beskrivelse?: string };
       person?: {
@@ -77,6 +98,10 @@ interface RawRoles {
         erDoed?: boolean;
       };
       enhet?: { organisasjonsnummer?: string; navn?: string[] };
+      /** false = currently holds the role; true = registered then removed. */
+      avregistrert?: boolean;
+      /** brreg's ordering within the group — 0 is the principal holder. */
+      rekkefolge?: number;
     }>;
   }>;
 }
@@ -112,6 +137,9 @@ export function mapRoles(raw: RawRoles, includePersons: boolean): Roles {
         code,
         description: ROLE_CODES[code as RoleCode] ?? r.type?.beskrivelse,
         group: group.type?.kode,
+        avregistrert: r.avregistrert,
+        rekkefolge: r.rekkefolge,
+        sistEndret: group.sistEndret,
       };
 
       // An organisation role (REVI/REGN). A person-shaped parser breaks here.
@@ -122,12 +150,17 @@ export function mapRoles(raw: RawRoles, includePersons: boolean): Roles {
         };
       }
 
-      // ALLOWLIST. fornavn + etternavn only — fodselsdato and erDoed are never copied,
-      // regardless of includePersons. Nothing reaches the output that isn't named here.
+      // ALLOWLIST, gated as ONE unit behind includePersons — see the DECISION note at the top of
+      // this file. When the flag is off, `role.person` is never assigned: no name, no fodselsdato,
+      // no erDoed. fødselsnummer is not in this object at all — it is scanned for separately by
+      // containsFnrShape(), unconditionally, because brreg not publishing it today is not a promise
+      // it never will.
       if (includePersons && r.person?.navn) {
         role.person = {
           fornavn: r.person.navn.fornavn,
           etternavn: r.person.navn.etternavn,
+          fodselsdato: r.person.fodselsdato,
+          erDoed: r.person.erDoed,
         };
       }
 
@@ -178,16 +211,19 @@ export function makeRolesTool(deps: RolesDeps = {}): ToolDef {
       "already narrowed to, and only if you actually need the name.\n\n" +
       "Sole proprietorships (ENK) have NO board and NO daglig leder — the owner is the `INNH` role. " +
       "Looking only for DAGL/LEDE makes ~78% of Norwegian small businesses look contactless.\n\n" +
-      "Auditors (REVI) are companies, not people, and come back under `organisation`. Birth dates and " +
-      "fødselsnummer are never returned.",
+      "Auditors (REVI) are companies, not people, and come back under `organisation`. With " +
+      "`include_persons: true`, each person also carries `fodselsdato` (date of birth) and `erDoed` " +
+      "— brreg's open endpoint publishes both, so this server does too, gated behind the same flag " +
+      "as the name. fødselsnummer (the national ID number) is never returned, under any setting.",
     inputSchema: {
       orgnrs: z.array(orgnr).min(1).max(200).describe("9-digit orgnrs. One call handles many."),
       include_persons: z
         .boolean()
         .default(false)
         .describe(
-          "Include personal names. Defaults FALSE — structure alone qualifies a company, and names " +
-            "are personal data about real people. Only set true for a narrowed shortlist.",
+          "Include personal names and birth data (fodselsdato, erDoed). Defaults FALSE — structure " +
+            "alone qualifies a company, and names/birth dates are personal data about real people. " +
+            "Only set true for a narrowed shortlist.",
         ),
     },
     annotations: readOnlyExternal,

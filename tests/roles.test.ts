@@ -26,30 +26,33 @@ describe("[fixture] get_roles — include_persons defaults false", () => {
   it("names appear only on explicit opt-in", () => {
     const out = mapRoles(AS_ROLES, true);
     const dagl = out.roles.find((r) => r.code === "DAGL");
-    expect(dagl?.person).toEqual({ fornavn: "Ola", etternavn: "Nordmann" });
+    expect(dagl?.person).toEqual({
+      fornavn: "Ola",
+      etternavn: "Nordmann",
+      fodselsdato: "1970-01-01",
+      erDoed: false,
+    });
     expect(out.summary.persons_included).toBe(true);
   });
 });
 
 describe("[fixture] get_roles — the allowlist", () => {
   /**
-   * The finding schneier flagged as unverified and the live API confirmed: the OPEN, keyless
-   * payload carries birth dates. include_persons gates NAMES; birth data has no lead-gen use
-   * case and is a materially stronger identifier, so it is dropped unconditionally.
+   * DECISION (Frank, repo owner, 2026-07-21): "all data that api provides is accepted." fodselsdato
+   * and erDoed are exposed alongside navn — but ONLY behind the same include_persons gate as the
+   * name. There is no separate control for birth data; include_persons:false is a total blackout.
    */
-  it("NEVER emits fodselsdato — not even with include_persons:true", () => {
-    for (const include of [false, true]) {
-      const json = JSON.stringify(mapRoles(AS_ROLES, include));
-      expect(json).not.toContain("fodselsdato");
-      expect(json).not.toContain("1970-01-01");
-      expect(json).not.toContain("1965-05-05");
-    }
-  });
+  it("emits fodselsdato/erDoed ONLY with include_persons:true", () => {
+    const off = JSON.stringify(mapRoles(AS_ROLES, false));
+    expect(off).not.toContain("fodselsdato");
+    expect(off).not.toContain("erDoed");
+    expect(off).not.toContain("1970-01-01");
+    expect(off).not.toContain("1965-05-05");
 
-  it("NEVER emits erDoed — data about a deceased person, with no business here", () => {
-    for (const include of [false, true]) {
-      expect(JSON.stringify(mapRoles(AS_ROLES, include))).not.toContain("erDoed");
-    }
+    const on = JSON.stringify(mapRoles(AS_ROLES, true));
+    expect(on).toContain("fodselsdato");
+    expect(on).toContain("erDoed");
+    expect(on).toContain("1970-01-01");
   });
 
   /**
@@ -124,5 +127,37 @@ describe("[fixture] get_roles — a role's subject is not always a person", () =
     expect(revi).toBeDefined();
     expect(revi!.organisation).toEqual({ orgnr: "999999990", navn: "TESTREVISJON AS" });
     expect(revi!.person).toBeUndefined();
+  });
+});
+
+describe("[fixture] non-person role attributes", () => {
+  it("exposes avregistrert so a resigned director is distinguishable from a current one", () => {
+    const out = mapRoles(AS_ROLES, false);
+    expect(out.roles[0]?.avregistrert).toBe(false);
+  });
+
+  it("exposes rekkefolge and the group's sistEndret", () => {
+    const out = mapRoles(AS_ROLES, false);
+    expect(out.roles[0]?.rekkefolge).toBe(0);
+    expect(out.roles[0]?.sistEndret).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it("returns fodselsdato and erDoed when include_persons is on", () => {
+    const out = mapRoles(AS_ROLES, true);
+    const person = out.roles[0]?.person;
+    expect(person?.fodselsdato).toBe("1970-01-01");
+    expect(person?.erDoed).toBe(false);
+  });
+
+  it("emits NO person data at all when include_persons is off", () => {
+    const json = JSON.stringify(mapRoles(AS_ROLES, false));
+    expect(json).not.toContain("fodselsdato");
+    expect(json).not.toContain("erDoed");
+    expect(json).not.toContain("Mockmann");
+  });
+
+  it("still refuses anything shaped like a fodselsnummer, even with persons on", () => {
+    const json = JSON.stringify(mapRoles(ROLES_WITH_SNEAKY_FNR, true));
+    expect(containsFnrShape(JSON.parse(json))).toBe(false);
   });
 });

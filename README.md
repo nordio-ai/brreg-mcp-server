@@ -23,7 +23,7 @@ That is the whole reason this exists.
 - **`INNH` resolution** — sole proprietorships have no board and no daglig leder. Looking only for `DAGL`/`LEDE` makes ~78% of Norwegian small business look contactless.
 - **VAT-sector warning** — `registrertIMvaregisteret` costs ~a third of results in 96.x/93.x and deletes **~98%** of genuine clinics under NACE 86.\* (health is VAT-exempt by law).
 - **`valuta` never assumed** — Equinor files in USD.
-- **Privacy by default** — no personal names unless you ask; birth dates never, even if you do.
+- **Privacy by default** — no personal names unless you ask, and no birth dates (`fodselsdato`/`erDoed`) either: both sit behind the same `include_persons` flag, which defaults false. Fødselsnummer (the national ID number) is never returned, under any setting.
 - **Contact data** — `epostadresse`, `mobil`, `telefon`, `hjemmeside`: sparse (~1 in 3 units) but real. For a sole proprietorship they are a private individual's personal details, and the tool says so.
 - **Bulk by array** — one call for many orgnrs, per-item partial success.
 - **No cache, no state, no telemetry** — one outbound host, `data.brreg.no`.

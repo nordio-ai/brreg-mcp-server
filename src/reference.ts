@@ -203,10 +203,11 @@ for \`DAGL\`/\`LEDE\` makes ~78% of Norwegian small businesses look contactless 
 ⚠️ **A role's subject is not always a person.** \`REVI\` (auditor) and \`REGN\` (accountant) are
 companies — they arrive under \`organisation\`, not \`person\`.
 
-**Not available:** fødselsnummer requires Maskinporten authentication and is out of scope here.
-This server also never returns \`fodselsdato\` or \`erDoed\`, although brreg's open endpoint does
-carry them — birth data is a materially stronger identifier than a name, with no legitimate use in
-company research.
+**Not available:** fødselsnummer requires Maskinporten authentication and is out of scope here —
+this server never returns it, under any setting.
+\`fodselsdato\` and \`erDoed\` ARE returned, but only when \`include_persons: true\` — the same gate
+that controls names. With \`include_persons: false\` (the default), person data is a total blackout:
+no name, no birth date, no death flag.
 `;
 };
 
