@@ -78,8 +78,9 @@ only `DAGL`/`LEDE` makes ~78% of Norwegian small business look contactless. Audi
 companies, not people.
 
 `get_roles` returns **no personal names by default** — role *structure* is usually enough to qualify a
-company. Ask for names only for a narrowed shortlist. Birth dates and birth numbers are never returned,
-even on opt-in.
+company. Ask for names only for a narrowed shortlist. Birth dates and death flags (`fodselsdato`,
+`erDoed`) ride the same `include_persons` gate as the name — returned only on opt-in. Fødselsnummer
+(the 11-digit national ID) is never returned, under any setting.
 
 ## Headcount: filter on the range, not the field
 

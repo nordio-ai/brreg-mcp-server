@@ -123,7 +123,7 @@ accordingly**, and re-run `/mcp-factory:score` rather than believing it.
 | ✅ | `title` + `readOnlyHint` | Contract-tested. |
 | ✅ | Descriptions for the agent | Each carries the trap it guards. |
 | ✅ | **Description/schema parity** | **Was ❌ while claimed ✅.** `statement_type` was declared, destructured away, never sent — the exact defect this connector calls out in others. Three parity tests passed it because **all three compared schema→docs; none schema→behaviour**. Now wired (`regnskapstype` on the wire + a filing filter), with a test asserting the URL. |
-| ✅ | Input validation; outputs sanitised | Zod on every URL-bound param. Output is an allowlist; `fodselsdato`/`erDoed` dropped even on opt-in; fnr mod-11 value-shape scan at any depth. |
+| ✅ | Input validation; outputs sanitised | Zod on every URL-bound param. Output is an allowlist; `fodselsdato`/`erDoed` returned only with `include_persons:true`, and `include_persons:false` stays a total blackout; fnr mod-11 value-shape scan runs on every `get_roles` response, either setting, and fails the call closed rather than shipping a match. |
 | ✅ | Errors actionable, no internals | Typed reasons; upstream bodies never passed through. |
 
 ## 3. Teaching layers

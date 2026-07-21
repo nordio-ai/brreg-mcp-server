@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { mapUnit } from "../src/tools/units.js";
 import { searchUnits } from "../src/tools/search.js";
 import { instructions } from "../src/instructions.js";
@@ -106,5 +107,46 @@ describe("[fixture] REFUTED: 'the MVA filter leaves 96.2 unaffected'", () => {
 
   it("still names 86.x as the one to never use it on", () => {
     expect(refText()).toMatch(/Never use it for 86\.x/i);
+  });
+});
+
+describe("[fixture] REFUTED: 'birth dates are never returned'", () => {
+  /**
+   * Since include_persons started exposing fodselsdato/erDoed (2026-07-21), this claim is false —
+   * and it hid from a `grep fodselsdato` sweep because it says "birth dates" in prose. The two
+   * claims — birth data (opt-in) vs fødselsnummer (never, any setting) — must stay distinct; that
+   * conflation is what shipped the bug.
+   */
+  const skillText = readFileSync("skills/brreg/SKILL.md", "utf8");
+  const scorecardText = readFileSync("SCORECARD.md", "utf8");
+
+  it("no layer still claims birth dates are never returned", () => {
+    for (const [name, text] of [
+      ["instructions", instructions],
+      ["skill", skillText],
+      ["scorecard", scorecardText],
+    ] as const) {
+      expect(text, `${name} still denies birth data on opt-in`).not.toMatch(
+        /birth (dates?|numbers?) (is|are) never returned/i,
+      );
+      expect(text, `${name} still denies birth data on opt-in`).not.toMatch(
+        /never returns? fodselsdato/i,
+      );
+      expect(text, `${name} still claims birth data is dropped even on opt-in`).not.toMatch(
+        /fodselsdato.{0,20}dropped even on opt-in/i,
+      );
+    }
+  });
+
+  it("instructions distinguish birth data (opt-in) from fødselsnummer (never, any setting)", () => {
+    expect(instructions).toMatch(/fodselsdato/);
+    expect(instructions).toMatch(/include_persons/);
+    expect(instructions).toMatch(/fødselsnummer/i);
+    expect(instructions).toMatch(/never returned/i);
+  });
+
+  it("SKILL.md states the same corrected claim", () => {
+    expect(skillText).toMatch(/include_persons/);
+    expect(skillText).toMatch(/fødselsnummer/i);
   });
 });
