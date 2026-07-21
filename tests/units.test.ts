@@ -40,8 +40,11 @@ describe("[fixture] get_units — resolution without an agent guess", () => {
     // 3, not 2: /enheter 404, /underenheter 200, then a live lookup of the PARENT
     // (999999991) to learn its organisasjonsform — a subunit's own form is never "ENK", so
     // is_natural_person needs the parent's. Here the mock's catch-all "/enheter/" answers that
-    // lookup with 404 too, which is fine: the parent-lookup failure path is fail-open, not fatal.
-    // See the "subunit of an ENK" test below for the case where it succeeds.
+    // lookup with 404 too, which is fine: the parent-lookup failure path does not throw or fail
+    // the whole subunit lookup — it fails the person-shape GATE closed instead (see
+    // "subunit with a failing parent lookup suppresses the street line" below, which proves it
+    // with a fixture that actually has an address; SUBUNIT here has none, so gating is moot).
+    // See the "subunit of an ENK" test below for the case where the parent lookup succeeds.
     expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
 
@@ -60,6 +63,33 @@ describe("[fixture] get_units — resolution without an agent guess", () => {
     expect(res.data.beliggenhetsadresse?.adresse).toBeUndefined(); // street line suppressed
     expect(res.data.beliggenhetsadresse?.kommunenummer).toBe("3103"); // coarse location stays
     expect(fetchImpl).toHaveBeenCalledTimes(3); // /enheter 404, /underenheter 200, parent 200
+  });
+
+  /**
+   * The Critical finding this test exists to close: a FAILING parent lookup used to fail the
+   * gate OPEN (mapOpts kept the original opts, no parentOrganisasjonsform, natural=false, street
+   * line shipped) — indistinguishable from the parent confirming "not ENK". SUBUNIT (used above)
+   * has no address, so it could never have caught this: it only proves the code doesn't throw.
+   * SUBUNIT_FULL has a real street line (Ryggeveien 39) so this test actually bites.
+   */
+  it("subunit with a failing parent lookup suppresses the street line (fails closed, not open)", async () => {
+    const fetchImpl = router({
+      // 404, not 500: a genuine "no such parent" answer (or a 410 removal) — 5xx would also
+      // fail closed, but it retries first (see retryable() in src/http.ts) and would make the
+      // call-count assertion below flaky. 404/410 are answers, never retried.
+      "/enheter/912595625": [404, {}],
+      "/underenheter/": [200, SUBUNIT_FULL],
+      "/enheter/": [404, {}],
+    });
+    const res = await fetchUnit("990035601", { fetchImpl });
+    expect(res.status).toBe("ok");
+    if (res.status !== "ok") return;
+    expect(res.data.beliggenhetsadresse?.adresse).toBeUndefined(); // street line suppressed
+    // coarse fields must survive the gate — only the street line is stripped
+    expect(res.data.beliggenhetsadresse?.kommunenummer).toBe("3103");
+    expect(res.data.beliggenhetsadresse?.postnummer).toBe("1523");
+    expect(res.data.beliggenhetsadresse?.poststed).toBe("MOSS");
+    expect(fetchImpl).toHaveBeenCalledTimes(3); // /enheter 404, /underenheter 200, parent 500
   });
 
   it("subunit of a company: the parent lookup confirms is_natural_person stays false and the address stays visible", async () => {

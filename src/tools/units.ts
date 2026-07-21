@@ -282,22 +282,59 @@ export interface MapUnitOpts {
   /** Unlock street-level address lines for a natural person (ENK). Defaults false. */
   includeAddresses?: boolean;
   /**
-   * The PARENT enhet's organisasjonsform.kode, when mapping an underenhet. A subunit's OWN
-   * organisasjonsform is never "ENK" — /enhetsregisteret/api/organisasjonsformer/underenheter
-   * lists exactly two codes, AAFY and BEDR (verified live) — so is_natural_person is undecidable
-   * from a subunit payload alone. A sole proprietorship's subunit is exactly as person-shaped as
-   * its parent: verified live 2026-07-21, ENK 934551435 ("----ADVOKATFIRMAET CATO MYHRE") has
-   * subunit 934551524 with a real street address (Grimelundshaugen 33) and organisasjonsform
-   * BEDR — nothing in the subunit's own payload would have gated it. fetchUnit supplies this
-   * from one extra live lookup on the subunit path; a caller of mapUnit() directly may omit it,
-   * in which case the gate fails OPEN (documented and tested — see units.test.ts).
+   * The PARENT enhet's organisasjonsform.kode, when mapping an underenhet AND the parent lookup
+   * CONFIRMED a value. A subunit's OWN organisasjonsform is never "ENK" —
+   * /enhetsregisteret/api/organisasjonsformer/underenheter lists exactly two codes, AAFY and
+   * BEDR (verified live) — so is_natural_person is undecidable from a subunit payload alone. A
+   * sole proprietorship's subunit is exactly as person-shaped as its parent: verified live
+   * 2026-07-21, ENK 934551435 ("----ADVOKATFIRMAET CATO MYHRE") has subunit 934551524 with a
+   * real street address (Grimelundshaugen 33) and organisasjonsform BEDR — nothing in the
+   * subunit's own payload would have gated it. fetchUnit supplies this from one extra live
+   * lookup on the subunit path.
+   *
+   * Left undefined with `parentLookupFailed` also undefined (i.e. a caller of mapUnit() directly,
+   * with no parent signal at all) is the documented, unchanged fail-OPEN limitation for direct
+   * callers — see units.test.ts "without parentOrganisasjonsform...". Left undefined WITH
+   * `parentLookupFailed: true` is a different, third state — see below.
    */
   parentOrganisasjonsform?: string;
+  /**
+   * Set by fetchUnit when it ATTEMPTED the parent lookup (this is a subunit) but could not turn
+   * it into a confirmed organisasjonsform — network error, non-200 status, or a 200 with the
+   * field missing. This is NOT the same as "no parent signal was ever sought": it is a positive
+   * record that the signal was sought and came back inconclusive.
+   *
+   * FAILS CLOSED: gated the same as a confirmed natural person. A transient brreg outage, or the
+   * parent legitimately returning 404/410, must not be indistinguishable from "confirmed not an
+   * ENK" — that would silently ship exactly the home addresses this gate exists to suppress
+   * (Critical finding, 2026-07-21). Only an explicit `includeAddresses: true` from the caller
+   * unlocks the street line for an unknown-shaped subunit, same as for a confirmed one.
+   */
+  parentLookupFailed?: boolean;
+}
+
+/** Tri-state read on whether a unit is person-shaped (ENK). Never collapsed to a boolean before
+ * the gate decides — "unknown" needs to be visibly handled, not silently equal to either
+ * confirmed state. See MapUnitOpts.parentLookupFailed for why "unknown" exists at all. */
+export type PersonShape = "natural" | "not_natural" | "unknown";
+
+function resolvePersonShape(ownOrganisasjonsform: string | undefined, opts: MapUnitOpts): PersonShape {
+  if (isNaturalPerson(ownOrganisasjonsform)) return "natural";
+  if (opts.parentOrganisasjonsform !== undefined) {
+    return isNaturalPerson(opts.parentOrganisasjonsform) ? "natural" : "not_natural";
+  }
+  if (opts.parentLookupFailed) return "unknown";
+  return "not_natural";
 }
 
 export function mapUnit(raw: RawUnit, unitType: UnitType, opts: MapUnitOpts = {}): Unit {
   const addr = raw.forretningsadresse ?? raw.beliggenhetsadresse;
-  const natural = isNaturalPerson(raw.organisasjonsform?.kode) || isNaturalPerson(opts.parentOrganisasjonsform);
+  const shape = resolvePersonShape(raw.organisasjonsform?.kode, opts);
+  // FAIL CLOSED: "unknown" takes the same path as "natural". An unresolved parent lookup is not
+  // evidence the subunit's parent isn't an ENK — it is an absence of evidence, and for a control
+  // whose entire purpose is not exposing a home address, absence of evidence must not read as
+  // evidence of absence. Only `includeAddresses: true` (an explicit caller opt-in) unlocks it.
+  const natural = shape !== "not_natural";
   const includeAddresses = opts.includeAddresses ?? false;
   // Captured ONCE per call, not per field — per-field timestamps would imply the fields were
   // read at different moments, when in fact there is one HTTP response, read once.
@@ -391,15 +428,21 @@ export async function fetchUnit(ref: string, deps: UnitsDeps = {}, opts: MapUnit
       // A subunit's own organisasjonsform is never "ENK" (only AAFY/BEDR exist), so
       // is_natural_person cannot be decided from this payload alone — see MapUnitOpts.
       // One extra live GET, only on this branch, to ask the parent. Not fatal if it fails: we
-      // proceed without the signal rather than failing the whole subunit lookup over a secondary
-      // read (a network blip on the parent must not break the child).
+      // proceed without failing the whole subunit lookup over a secondary read (a network blip
+      // on the parent must not break the child) — but "proceed" now means proceed with the
+      // person-shape gate CLOSED, not proceed as if the parent had confirmed non-ENK. See
+      // MapUnitOpts.parentLookupFailed for why: a 404/410/error/missing-field on the parent GET
+      // is not proof the parent isn't an ENK, and treating it as proof was the Critical finding
+      // this branch exists to fix.
       const parent = await brregGet<{ organisasjonsform?: { kode?: string } }>(
         buildUrl(`/enhetsregisteret/api/enheter/${seg(res.data.overordnetEnhet)}`),
         { fetchImpl: deps.fetchImpl },
       );
-      if (parent.status === "ok") {
-        mapOpts = { ...opts, parentOrganisasjonsform: parent.data.organisasjonsform?.kode };
-      }
+      const parentOrgForm = parent.status === "ok" ? parent.data.organisasjonsform?.kode : undefined;
+      mapOpts =
+        parentOrgForm !== undefined
+          ? { ...opts, parentOrganisasjonsform: parentOrgForm }
+          : { ...opts, parentLookupFailed: true };
     }
 
     return { status: "ok", data: mapUnit(res.data, unitType, mapOpts) };
