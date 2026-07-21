@@ -116,6 +116,34 @@ describe("[fixture] every upstream field is mapped or explicitly excluded — di
     });
     expect(dropped, `unmapped upstream fields: ${dropped.join(", ")}`).toEqual([]);
   });
+
+  /**
+   * The guard above only proves mapUnit() ASSIGNS a key for every distressed-state field — not that
+   * a real value reaches it. mapUnit() assigns keys even when the source value is undefined, so
+   * `Object.keys(mapped)` includes e.g. `konkursdato` whether or not the register actually sent one.
+   * Concrete values here, live-verified 2026-07-21 (Frank): 926455249 (BANKRUPT_UNIT) →
+   * konkursdato/fravalgRevisjonDato/fravalgRevisjonBeslutningsDato; 931744682 (TVANGSOPPLOST_UNIT) →
+   * tvangsopplostPgaManglendeRegnskapDato. UNDER_AVVIKLING_UNIT's underAvviklingDato is asserted
+   * against the fixture's own recorded value (captured live when the fixture was built — see its
+   * doc comment in tests/fixtures/enheter.ts) rather than a second independently-supplied literal.
+   */
+  it("bankrupt unit: konkursdato and the audit-opt-out dates carry real values, not just keys", () => {
+    const mapped = mapUnit(BANKRUPT_UNIT, "hovedenhet");
+    expect(mapped.konkursdato).toBe("2026-02-27");
+    expect(mapped.fravalgRevisjonDato).toBe("2021-01-26");
+    expect(mapped.fravalgRevisjonBeslutningsDato).toBe("2021-01-15");
+  });
+
+  it("under voluntary liquidation: underAvviklingDato carries a real value, not just a key", () => {
+    const mapped = mapUnit(UNDER_AVVIKLING_UNIT, "hovedenhet");
+    expect(mapped.underAvviklingDato).toBe(UNDER_AVVIKLING_UNIT.underAvviklingDato);
+    expect(mapped.underAvviklingDato).toBeTruthy();
+  });
+
+  it("forcibly dissolved: tvangsopplostPgaManglendeRegnskapDato carries a real value, not just a key", () => {
+    const mapped = mapUnit(TVANGSOPPLOST_UNIT, "hovedenhet");
+    expect(mapped.tvangsopplostPgaManglendeRegnskapDato).toBe("2026-06-04");
+  });
 });
 
 /**
