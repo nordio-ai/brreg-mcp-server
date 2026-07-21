@@ -61,12 +61,60 @@ describe("[fixture] field evidence", () => {
     for (const h of u.historiskeNavn ?? []) expect(h.fraDato ?? h.tilDato).toBeTruthy();
   });
 
-  it("no field emits a state outside its registry-declared set", () => {
-    const u = mapUnit(EQUINOR_FULL, "hovedenhet");
-    for (const [field, ev] of Object.entries(u.field_evidence ?? {})) {
-      expect(FIELD_REGISTRY[field]?.states, `${field} missing from registry`).toBeDefined();
-      expect(FIELD_REGISTRY[field]!.states).toContain(ev.state);
+  it("no field emits a state outside its registry-declared set, and every declared state is reachable", () => {
+    // EQUINOR_FULL alone only ever exercises "reported" — every field is present. A conformance
+    // test that can't fail on the states it exists to guard is not a guard, so this runs across a
+    // set of fixtures that between them exercise every FieldState, each derived from EQUINOR_FULL
+    // by omitting or overriding specific fields (narrow trap fixtures, not payload-shape assertions).
+    const observed: Record<string, Set<string>> = {};
+    const record = (raw: unknown) => {
+      const u = mapUnit(raw as never, "hovedenhet");
+      for (const [field, ev] of Object.entries(u.field_evidence ?? {})) {
+        // Property 1: no field emits a state outside its registry-declared set.
+        expect(FIELD_REGISTRY[field]?.states, `${field} missing from registry`).toBeDefined();
+        expect(FIELD_REGISTRY[field]!.states, `${field} emitted "${ev.state}", not in its declared states`).toContain(
+          ev.state,
+        );
+        (observed[field] ??= new Set()).add(ev.state);
+      }
+    };
+
+    // 1. all-present — exercises "reported" for every registry field.
+    record(EQUINOR_FULL);
+
+    // 2. ENK with no filed accounts — exercises "not_applicable" for sisteInnsendteAarsregnskap
+    //    (regnskapsloven § 1-2: an ENK never files).
+    record({ ...EQUINOR_FULL, organisasjonsform: { kode: "ENK" }, sisteInnsendteAarsregnskap: undefined });
+
+    // 3. register holds a headcount but doesn't send it — exercises "withheld_by_register" for
+    //    antallAnsatte (brreg's own harRegistrertAntallAnsatte signal, not payload absence).
+    record({ ...EQUINOR_FULL, antallAnsatte: undefined, harRegistrertAntallAnsatte: true });
+
+    // 4. sparse unit: every registry field absent, not ENK, register makes no headcount claim —
+    //    exercises "absent_from_response" for every field.
+    const {
+      stiftelsesdato,
+      sisteInnsendteAarsregnskap,
+      registrertIForetaksregisteret,
+      erIKonsern,
+      kapital,
+      historiskeNavn,
+      antallAnsatte,
+      harRegistrertAntallAnsatte,
+      ...sparse
+    } = EQUINOR_FULL as Record<string, unknown>;
+    record({ ...sparse, organisasjonsform: { kode: "AS" } });
+
+    // Property 2: every state a field DECLARES must be reachable by at least one fixture above.
+    // A declared-but-unreachable state is either a dead declaration to remove or an underivable
+    // claim — the exact defect class this registry exists to refuse. Fail loudly, naming them.
+    const unreachable: string[] = [];
+    for (const [field, entry] of Object.entries(FIELD_REGISTRY)) {
+      for (const state of entry.states) {
+        if (!observed[field]?.has(state)) unreachable.push(`${field}:${state}`);
+      }
     }
+    expect(unreachable, `declared states never observed in any fixture: ${unreachable.join(", ")}`).toEqual([]);
   });
 
   it("every registry entry carries a source gloss — a mapped field cannot ship without one", () => {
