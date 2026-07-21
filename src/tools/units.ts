@@ -2,6 +2,7 @@ import { z } from "zod";
 import { readOnlyExternal, type ToolDef } from "@nordio/server-kit";
 import { brregGet, buildUrl, fanOut, seg, type ItemResult, type Result } from "../http.js";
 import { orgnr, isNaturalPerson } from "../schemas.js";
+import { buildFieldEvidence, type FieldEvidence, type EvidenceSource } from "../field-registry.js";
 
 /**
  * get_units — lookup by orgnr.
@@ -173,6 +174,14 @@ export interface Unit {
   historiskeNavn?: HistoriskNavn[];
   underTvangsavviklingEllerTvangsopplosning?: boolean;
   paategninger?: unknown[];
+
+  /**
+   * Per-field evidence sidecar for the fields in FIELD_REGISTRY — lets a diligence consumer tell
+   * `false` from `0` from missing from withheld, instead of collapsing all four into `undefined`.
+   * Built once per mapUnit() call from the SAME raw payload and the SAME observed_at; see
+   * field-registry.ts for why the state set is per-field, not global.
+   */
+  field_evidence?: Record<string, FieldEvidence>;
 }
 
 interface RawUnit {
@@ -222,15 +231,38 @@ interface RawUnit {
   paategninger?: unknown[];
 }
 
-export function mapUnit(raw: RawUnit, unitType: UnitType): Unit {
+/**
+ * An ENK's registered address is frequently the owner's home: foretaksnavneloven § 2-2 requires the
+ * name to contain the owner's surname, so name + street line together identify a natural person at
+ * their residence. ~74% of the register is ENK, so emitting street lines by default would put home
+ * addresses into every bulk scan. A company's registered office is not a home and is never gated.
+ * Frank's decision 2026-07-21: gate on is_natural_person only, unlockable with includeAddresses.
+ *
+ * Strips ONLY the street `adresse` lines. `kommunenummer`, `postnummer`, `poststed`, `kommune`,
+ * `landkode` and `land` are coarse location, not personal-data-shaped, and always stay.
+ */
+const gateAddress = (a: Address | undefined, natural: boolean, include: boolean): Address | undefined =>
+  !a || !natural || include ? a : { ...a, adresse: undefined };
+
+export interface MapUnitOpts {
+  /** Unlock street-level address lines for a natural person (ENK). Defaults false. */
+  includeAddresses?: boolean;
+}
+
+export function mapUnit(raw: RawUnit, unitType: UnitType, opts: MapUnitOpts = {}): Unit {
   const addr = raw.forretningsadresse ?? raw.beliggenhetsadresse;
+  const natural = isNaturalPerson(raw.organisasjonsform?.kode);
+  const includeAddresses = opts.includeAddresses ?? false;
+  // Captured ONCE per call, not per field — per-field timestamps would imply the fields were
+  // read at different moments, when in fact there is one HTTP response, read once.
+  const observedAt = new Date().toISOString();
 
   return {
     organisasjonsnummer: raw.organisasjonsnummer ?? "",
     navn: raw.navn,
     organisasjonsform: raw.organisasjonsform?.kode,
     unit_type: unitType,
-    is_natural_person: isNaturalPerson(raw.organisasjonsform?.kode),
+    is_natural_person: natural,
     // absent → null, never 0. Same rule as sumDriftsinntekter; same reason.
     antallAnsatte: typeof raw.antallAnsatte === "number" ? raw.antallAnsatte : null,
     // brreg's own flag — NOT `antallAnsatte !== undefined`. The register can hold a count it does
@@ -250,9 +282,9 @@ export function mapUnit(raw: RawUnit, unitType: UnitType): Unit {
     slettedato: raw.slettedato,
     overordnetEnhet: raw.overordnetEnhet,
 
-    forretningsadresse: raw.forretningsadresse,
-    beliggenhetsadresse: raw.beliggenhetsadresse,
-    postadresse: raw.postadresse,
+    forretningsadresse: gateAddress(raw.forretningsadresse, natural, includeAddresses),
+    beliggenhetsadresse: gateAddress(raw.beliggenhetsadresse, natural, includeAddresses),
+    postadresse: gateAddress(raw.postadresse, natural, includeAddresses),
     naeringskode2: raw.naeringskode2,
     naeringskode3: raw.naeringskode3,
     stiftelsesdato: raw.stiftelsesdato,
@@ -278,6 +310,10 @@ export function mapUnit(raw: RawUnit, unitType: UnitType): Unit {
     historiskeNavn: raw.historiskeNavn,
     underTvangsavviklingEllerTvangsopplosning: raw.underTvangsavviklingEllerTvangsopplosning,
     paategninger: raw.paategninger,
+    // RawUnit has no index signature (it's a fixed, named shape); buildFieldEvidence needs one
+    // for its dynamic `raw[source_path]` lookup. The cast is narrow and boundary-only — see
+    // EvidenceSource's doc comment in field-registry.ts.
+    field_evidence: buildFieldEvidence(raw as unknown as EvidenceSource, observedAt),
   };
 }
 
@@ -285,7 +321,7 @@ export interface UnitsDeps {
   fetchImpl?: typeof fetch;
 }
 
-export async function fetchUnit(ref: string, deps: UnitsDeps = {}): Promise<Result<Unit>> {
+export async function fetchUnit(ref: string, deps: UnitsDeps = {}, opts: MapUnitOpts = {}): Promise<Result<Unit>> {
   const tryOne = async (path: string, unitType: UnitType): Promise<Result<Unit>> => {
     const res = await brregGet<RawUnit>(buildUrl(path), { fetchImpl: deps.fetchImpl });
     if (res.status === "error") return res;
@@ -298,7 +334,7 @@ export async function fetchUnit(ref: string, deps: UnitsDeps = {}): Promise<Resu
         message: `Unit was dissolved (slettet) on ${res.data.slettedato}. It is not an active company.`,
       };
     }
-    return { status: "ok", data: mapUnit(res.data, unitType) };
+    return { status: "ok", data: mapUnit(res.data, unitType, opts) };
   };
 
   const main = await tryOne(`/enhetsregisteret/api/enheter/${seg(ref)}`, "hovedenhet");
@@ -331,13 +367,28 @@ export function makeUnitsTool(deps: UnitsDeps = {}): ToolDef {
       "proprietorships.\n\n" +
       "`is_natural_person: true` means the unit is a sole proprietorship (ENK) and its NAME IS A " +
       "PERSON'S NAME — Norwegian law requires it to contain the owner's surname, and the address is " +
-      "often their home. ~74% of the register. Treat those records as personal data.",
+      "often their home. ~74% of the register. By default the street line of that address is " +
+      "withheld too (coarse location — kommune/poststed — still comes through); set " +
+      "`include_addresses: true` only once you have a real reason to see it.",
     inputSchema: {
       orgnrs: z.array(orgnr).min(1).max(200).describe("9-digit orgnrs. One call handles many."),
+      include_addresses: z
+        .boolean()
+        .default(false)
+        .describe(
+          "Include street-level address lines for sole proprietorships (ENK). Defaults FALSE — an " +
+            "ENK's registered address is frequently the owner's home, so this is off unless you " +
+            "actually need it. Never affects companies: a registered office is not a home and is " +
+            "always returned in full.",
+        ),
     },
     annotations: readOnlyExternal,
-    async handler({ orgnrs }: { orgnrs: string[] }): Promise<{ content: { type: "text"; text: string }[] }> {
-      const items: ItemResult<Unit>[] = await fanOut(orgnrs, (ref) => fetchUnit(ref, deps));
+    async handler(
+      { orgnrs, include_addresses = false }: { orgnrs: string[]; include_addresses?: boolean },
+    ): Promise<{ content: { type: "text"; text: string }[] }> {
+      const items: ItemResult<Unit>[] = await fanOut(orgnrs, (ref) =>
+        fetchUnit(ref, deps, { includeAddresses: include_addresses }),
+      );
       return { content: [{ type: "text", text: JSON.stringify({ items }, null, 2) }] };
     },
   };

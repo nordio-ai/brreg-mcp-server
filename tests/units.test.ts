@@ -138,3 +138,27 @@ describe("[fixture] full attribute coverage", () => {
     expect(json).not.toContain("erDoed");
   });
 });
+
+describe("[fixture] ENK street-address gate", () => {
+  const ENK = { ...EQUINOR_FULL, organisasjonsform: { kode: "ENK" } };
+
+  it("suppresses street lines for a natural person by default", () => {
+    const u = mapUnit(ENK, "hovedenhet");
+    expect(u.is_natural_person).toBe(true);
+    expect(u.forretningsadresse?.adresse).toBeUndefined();
+    // coarse location is NOT personal-data-shaped and stays
+    expect(u.forretningsadresse?.kommunenummer).toBe("1103");
+    expect(u.poststed).toBe("STAVANGER");
+  });
+
+  it("returns street lines for a natural person when explicitly asked", () => {
+    const u = mapUnit(ENK, "hovedenhet", { includeAddresses: true });
+    expect(u.forretningsadresse?.adresse).toEqual(["Forusbeen 50"]);
+  });
+
+  it("never suppresses street lines for a company — a registered office is not a home", () => {
+    const u = mapUnit(EQUINOR_FULL, "hovedenhet");
+    expect(u.is_natural_person).toBe(false);
+    expect(u.forretningsadresse?.adresse).toEqual(["Forusbeen 50"]);
+  });
+});
