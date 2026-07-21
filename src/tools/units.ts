@@ -152,6 +152,13 @@ export interface Unit {
   registrertIPartiregisteret?: boolean;
   frivilligMvaRegistrertBeskrivelser?: string[];
   registreringsdatoMerverdiavgiftsregisteret?: string;
+  /**
+   * Distinct from `registreringsdatoMerverdiavgiftsregisteret` — a real, separate date on the
+   * live payload (verified against EQUINOR_FULL, captured 2026-07-20: 1989-07-01 vs
+   * 2022-09-20), not a duplicate. Found by tests/coverage.test.ts, which exists exactly to catch
+   * a field like this before it goes silently missing the way epostadresse did.
+   */
+  registreringsdatoMerverdiavgiftsregisteretEnhetsregisteret?: string;
   registreringsdatoFrivilligMerverdiavgiftsregisteret?: string;
   registreringsdatoAntallAnsatteEnhetsregisteret?: string;
   registreringsdatoAntallAnsatteNAVAaregisteret?: string;
@@ -216,6 +223,7 @@ interface RawUnit {
   registrertIPartiregisteret?: boolean;
   frivilligMvaRegistrertBeskrivelser?: string[];
   registreringsdatoMerverdiavgiftsregisteret?: string;
+  registreringsdatoMerverdiavgiftsregisteretEnhetsregisteret?: string;
   registreringsdatoFrivilligMerverdiavgiftsregisteret?: string;
   registreringsdatoAntallAnsatteEnhetsregisteret?: string;
   registreringsdatoAntallAnsatteNAVAaregisteret?: string;
@@ -297,6 +305,7 @@ export function mapUnit(raw: RawUnit, unitType: UnitType, opts: MapUnitOpts = {}
     registrertIPartiregisteret: raw.registrertIPartiregisteret,
     frivilligMvaRegistrertBeskrivelser: raw.frivilligMvaRegistrertBeskrivelser,
     registreringsdatoMerverdiavgiftsregisteret: raw.registreringsdatoMerverdiavgiftsregisteret,
+    registreringsdatoMerverdiavgiftsregisteretEnhetsregisteret: raw.registreringsdatoMerverdiavgiftsregisteretEnhetsregisteret,
     registreringsdatoFrivilligMerverdiavgiftsregisteret: raw.registreringsdatoFrivilligMerverdiavgiftsregisteret,
     registreringsdatoAntallAnsatteEnhetsregisteret: raw.registreringsdatoAntallAnsatteEnhetsregisteret,
     registreringsdatoAntallAnsatteNAVAaregisteret: raw.registreringsdatoAntallAnsatteNAVAaregisteret,
