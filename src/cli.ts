@@ -22,7 +22,6 @@ import { z } from "zod";
 import { buildTools } from "./server.js";
 import { instructions } from "./instructions.js";
 import { referenceResource } from "./reference.js";
-import { containsFnrShape } from "./tools/roles.js";
 
 const started = Date.now();
 const elapsed = () => Math.round((Date.now() - started) / 100) / 10;
@@ -151,19 +150,33 @@ export async function selfTest(): Promise<{ ok: boolean; passed: number; failed:
       // DECISION (Frank, 2026-07-21): include_persons:true now returns fodselsdato/erDoed
       // alongside the name — the OLD invariant ("never returns fodselsdato") is no longer true
       // and asserting it would itself be the misdescribing-tool defect eval run 1 caught. The
-      // invariant that must survive is: (1) the flag OFF is a total blackout, and (2) the fnr
-      // value-shape scan still fires even with persons ON.
-      "get_roles: include_persons:false is a total person blackout, and the fnr scan holds when persons are ON",
+      // invariant that must survive is: (1) the flag OFF is a total blackout, and (2) the runtime
+      // fnr guard (fetchRoles, not just the containsFnrShape() helper) actually refuses a tainted
+      // response, with persons ON and OFF.
+      //
+      // 918035443 (clean) proves the blackout. 999999905 carries an fnr-shaped value inside a
+      // field the allowlist copies through unconditionally (see src/mock.ts) — that org must come
+      // back as a blocked item, not silently succeed. Calling containsFnrShape() on a payload that
+      // never carries an fnr (the old version of this case) can never fail; this can.
+      "get_roles: include_persons:false is a total person blackout, and the runtime fnr guard blocks a tainted response with persons ON and OFF",
       async () => {
         const off = await call("get_roles", { orgnrs: ["918035443"] });
         const offJson = JSON.stringify(off);
         const blackout =
           !offJson.includes("fodselsdato") && !offJson.includes("erDoed") && !offJson.includes("\"person\"");
 
-        const on = await call("get_roles", { orgnrs: ["918035443"], include_persons: true });
-        const fnrClean = !containsFnrShape(on);
+        const taintedOff = await call("get_roles", { orgnrs: ["999999905"], include_persons: false });
+        const taintedOn = await call("get_roles", { orgnrs: ["999999905"], include_persons: true });
+        const blocked = [taintedOff, taintedOn].every((r) => {
+          const item = (r as { items?: Array<{ status?: string; reason?: string }> }).items?.[0];
+          return (
+            item?.status === "error" &&
+            item?.reason === "blocked_pii" &&
+            !JSON.stringify(r).includes("01017012343")
+          );
+        });
 
-        return blackout && fnrClean;
+        return blackout && blocked;
       },
     ],
   ];

@@ -23,9 +23,11 @@ import { orgnr } from "../schemas.js";
  * The flag is the whole privacy control; if anything leaks past it, the control is gone.
  *
  * What never ships, regardless of include_persons: fødselsnummer (the actual national ID number).
- * brreg's /roller does not publish it — but looksLikeFnr()/containsFnrShape() below scan for it
- * unconditionally anyway, because it is a materially stronger identifier than a birth date and a
- * denylist only catches the fields we already thought of.
+ * brreg's /roller does not publish it — but looksLikeFnr()/containsFnrShape() below scan the MAPPED
+ * output for it on every call, from fetchRoles(), because it is a materially stronger identifier
+ * than a birth date and a denylist only catches the fields we already thought of. If the scan ever
+ * trips, fetchRoles() fails that item closed (an error Result, reason "blocked_pii") instead of
+ * shipping it — the allowlist is the primary defence, this is the tripwire for the day it's wrong.
  *
  * The filter is an ALLOWLIST — we name what may leave. A denylist ("strip fodselsnummer") fails the
  * day brreg adds a field, and it never protected against fodselsdato, which was there all along.
@@ -152,9 +154,9 @@ export function mapRoles(raw: RawRoles, includePersons: boolean): Roles {
 
       // ALLOWLIST, gated as ONE unit behind includePersons — see the DECISION note at the top of
       // this file. When the flag is off, `role.person` is never assigned: no name, no fodselsdato,
-      // no erDoed. fødselsnummer is not in this object at all — it is scanned for separately by
-      // containsFnrShape(), unconditionally, because brreg not publishing it today is not a promise
-      // it never will.
+      // no erDoed. fødselsnummer is not in this object at all — and fetchRoles() below runs
+      // containsFnrShape() over this whole mapped result on every call, because brreg not
+      // publishing it today is not a promise it never will.
       if (includePersons && r.person?.navn) {
         role.person = {
           fornavn: r.person.navn.fornavn,
@@ -195,7 +197,27 @@ export async function fetchRoles(
     { fetchImpl: deps.fetchImpl },
   );
   if (res.status === "error") return res;
-  return { status: "ok", data: mapRoles(res.data, includePersons) };
+  const data = mapRoles(res.data, includePersons);
+
+  // The runtime tripwire. The allowlist in mapRoles() is the primary defence — it only ever copies
+  // named fields through — but this catches the case the allowlist can't: an allowlisted field
+  // (a name, an org name) legitimately containing a value that happens to be fnr-shaped, whether
+  // from upstream data corruption or a future brreg change. Fails THIS ITEM closed rather than
+  // stripping just the offending value: once the shape has been seen, nothing else in the payload
+  // is more trustworthy, and fanOut() already makes one bad item never fail the whole call.
+  if (containsFnrShape(data)) {
+    return {
+      status: "error",
+      reason: "blocked_pii",
+      message:
+        "Refused: this response matched the fødselsnummer value-shape (11 digits, valid mod-11 " +
+        "checksum). brreg's /roller endpoint is not known to publish this identifier — if this " +
+        "fires, treat it as a data-quality signal worth investigating, not a false alarm to " +
+        "suppress. The value itself is never included in this message.",
+    };
+  }
+
+  return { status: "ok", data };
 }
 
 export function makeRolesTool(deps: RolesDeps = {}): ToolDef {

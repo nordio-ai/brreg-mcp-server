@@ -1,6 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { mapRoles, looksLikeFnr, containsFnrShape } from "../src/tools/roles.js";
-import { AS_ROLES, ENK_ROLES, ROLES_WITH_SNEAKY_FNR } from "./fixtures/roller.js";
+import { mapRoles, looksLikeFnr, containsFnrShape, fetchRoles } from "../src/tools/roles.js";
+import { AS_ROLES, ENK_ROLES, ROLES_WITH_SNEAKY_FNR, ROLES_WITH_FNR_IN_ORG_NAME } from "./fixtures/roller.js";
+
+/** A fetchImpl that always answers with the given raw /roller payload, whatever URL is requested. */
+const fetchImplFor = (raw: unknown): typeof fetch =>
+  (async () =>
+    new Response(JSON.stringify(raw), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch;
 
 describe("[fixture] get_roles — include_persons defaults false", () => {
   it("returns structure only, with ZERO person names", () => {
@@ -159,5 +164,33 @@ describe("[fixture] non-person role attributes", () => {
   it("still refuses anything shaped like a fodselsnummer, even with persons on", () => {
     const json = JSON.stringify(mapRoles(ROLES_WITH_SNEAKY_FNR, true));
     expect(containsFnrShape(JSON.parse(json))).toBe(false);
+  });
+});
+
+describe("[fixture] get_roles — the runtime fnr guard (fetchRoles, not just mapRoles)", () => {
+  /**
+   * mapRoles() being fnr-clean proves the mapper is safe; it does not prove the SERVED response is,
+   * because nothing before this called containsFnrShape() on what fetchRoles actually returns. This
+   * exercises the real call path: an fnr-shaped value inside a field the allowlist copies through
+   * unconditionally (the REVI organisation's name) must never leave fetchRoles, whether persons are
+   * requested or not.
+   */
+  it("refuses to ship a response containing an fnr-shaped value — include_persons:false", async () => {
+    const res = await fetchRoles("999999990", false, { fetchImpl: fetchImplFor(ROLES_WITH_FNR_IN_ORG_NAME) });
+    expect(res.status).toBe("error");
+    if (res.status !== "error") return;
+    expect(res.message).not.toContain("01017012343");
+  });
+
+  it("refuses to ship a response containing an fnr-shaped value — include_persons:true", async () => {
+    const res = await fetchRoles("999999990", true, { fetchImpl: fetchImplFor(ROLES_WITH_FNR_IN_ORG_NAME) });
+    expect(res.status).toBe("error");
+    if (res.status !== "error") return;
+    expect(res.message).not.toContain("01017012343");
+  });
+
+  it("a clean payload still ships normally through the same path (the guard doesn't false-positive)", async () => {
+    const res = await fetchRoles("918035443", false, { fetchImpl: fetchImplFor(AS_ROLES) });
+    expect(res.status).toBe("ok");
   });
 });

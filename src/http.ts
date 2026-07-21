@@ -29,8 +29,13 @@ export type Fail = {
    *   deleted   — HTTP 200 + a REDUCED payload + slettedato (dissolved company; still lawful to see)
    *   gone      — HTTP 410; removed on legal grounds. brreg's docs call this "en forespørsel om at
    *               eventuelle kopier/cacher også fjerner den aktuelle enheten" — an instruction, not a status.
+   *
+   * blocked_pii is not an upstream state — it is this server refusing to ship a response after
+   * mapping, because the mapped output matched the fødselsnummer value-shape (see get_roles'
+   * runtime fnr guard in src/tools/roles.ts). Distinct from the other reasons: those describe what
+   * brreg said, this describes what we, on principle, would not forward.
    */
-  reason: "not_found" | "deleted" | "gone" | "bad_request" | "upstream" | "invalid_input";
+  reason: "not_found" | "deleted" | "gone" | "bad_request" | "upstream" | "invalid_input" | "blocked_pii";
   message: string;
 };
 export type Result<T> = Ok<T> | Fail;

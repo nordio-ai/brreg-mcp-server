@@ -17,6 +17,7 @@
  *   999999902  a branch (only under /underenheter)            → unit_type resolution
  *   999999903  a dissolved unit (HTTP 200 + slettedato)       → deleted, not not_found
  *   999999904  removed on legal grounds (HTTP 410)            → gone, not not_found
+ *   999999905  /roller carries an fnr-shaped org name          → blocked_pii, the runtime fnr guard
  *   96.02      a retired NACE code                            → 0 results + a hint
  */
 
@@ -98,6 +99,26 @@ const ROLES: Record<string, unknown> = {
   ],
 };
 
+/**
+ * A payload carrying a valid-checksum fnr inside `enhet.navn` — a field mapRoles() copies through
+ * UNCONDITIONALLY (the REVI organisation's name isn't gated by include_persons). Proves the runtime
+ * fnr guard in fetchRoles() blocks a tainted response end to end, not just in the unit test — see
+ * the "get_roles" self-test case in src/cli.ts, which calls this org through the real tool handler.
+ */
+const ROLES_WITH_FNR_SHAPE: Record<string, unknown> = {
+  rollegrupper: [
+    {
+      type: { kode: "REVI", beskrivelse: "Revisor" },
+      roller: [
+        {
+          type: { kode: "REVI", beskrivelse: "Revisor" },
+          enhet: { organisasjonsnummer: "999999990", navn: ["01017012343"] },
+        },
+      ],
+    },
+  ],
+};
+
 const ENK_ROLES: Record<string, unknown> = {
   rollegrupper: [
     {
@@ -169,7 +190,9 @@ export const mockFetch: typeof fetch = async (input) => {
 
   if (p.includes("/roller")) {
     const ref = p.split("/")[4]!;
-    return json(ref === "999999901" ? ENK_ROLES : ROLES);
+    if (ref === "999999901") return json(ENK_ROLES);
+    if (ref === "999999905") return json(ROLES_WITH_FNR_SHAPE);
+    return json(ROLES);
   }
 
   if (p.startsWith("/enhetsregisteret/api/underenheter/")) {

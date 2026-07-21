@@ -99,6 +99,29 @@ export const ENK_ROLES = {
   ],
 };
 
+/**
+ * A hypothetical payload carrying a valid-checksum fnr inside a field the allowlist DOES copy
+ * through — `enhet.navn`, the auditor organisation's name — rather than under an unexpected key
+ * like ROLES_WITH_SNEAKY_FNR below. mapRoles() sets `role.organisation` unconditionally, regardless
+ * of includePersons, so this is the shape that exercises the runtime fnr guard (fetchRoles, not
+ * just the mapper): the value would otherwise reach the output whether persons are on or off.
+ */
+export const ROLES_WITH_FNR_IN_ORG_NAME = {
+  rollegrupper: [
+    {
+      type: { kode: "REVI", beskrivelse: "Revisor" },
+      roller: [
+        {
+          type: { kode: "REVI", beskrivelse: "Revisor" },
+          // Checksum-valid (same synthetic value as ROLES_WITH_SNEAKY_FNR): brreg would never
+          // legitimately put an fnr in an org name, but the guard scans by shape, not by source.
+          enhet: { organisasjonsnummer: "999999990", navn: ["01017012343"] },
+        },
+      ],
+    },
+  ],
+};
+
 /** A hypothetical payload carrying a valid-checksum fnr under an unexpected key. */
 export const ROLES_WITH_SNEAKY_FNR = {
   rollegrupper: [
