@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { fetchUnit, mapUnit } from "../src/tools/units.js";
-import { ACTIVE_ASA, ACTIVE_NO_HEADCOUNT, SUBUNIT, DELETED_UNIT } from "./fixtures/enheter.js";
+import { ACTIVE_ASA, ACTIVE_NO_HEADCOUNT, SUBUNIT, DELETED_UNIT, EQUINOR_FULL } from "./fixtures/enheter.js";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -99,5 +99,42 @@ describe("[fixture] get_units — antallAnsatte: absent is not zero", () => {
     const u = mapUnit({ ...ACTIVE_NO_HEADCOUNT, antallAnsatte: 0 }, "hovedenhet");
     expect(u.antallAnsatte).toBe(0);
     expect(u.antallAnsatte_reported).toBe(true); // reported zero ≠ never reported
+  });
+});
+
+describe("[fixture] full attribute coverage", () => {
+  it("exposes stiftelsesdato, which lead qualification needs", () => {
+    const u = mapUnit(EQUINOR_FULL, "hovedenhet");
+    expect(u.stiftelsesdato).toBe("1972-09-18");
+  });
+
+  it("exposes sisteInnsendteAarsregnskap — the register's own filing-recency answer", () => {
+    const u = mapUnit(EQUINOR_FULL, "hovedenhet");
+    expect(u.sisteInnsendteAarsregnskap).toBe("2024");
+  });
+
+  it("exposes secondary NACE codes, not just naeringskode1", () => {
+    const u = mapUnit(EQUINOR_FULL, "hovedenhet");
+    expect(u.naeringskode2?.kode).toBe("06.200");
+    expect(u.naeringskode3?.kode).toBe("19.200");
+  });
+
+  it("returns both addresses as objects, not two flattened fields", () => {
+    const u = mapUnit(EQUINOR_FULL, "hovedenhet");
+    expect(u.forretningsadresse?.kommunenummer).toBe("1103");
+    expect(u.forretningsadresse?.adresse).toEqual(["Forusbeen 50"]);
+    expect(u.postadresse?.poststed).toBeDefined(); // Equinor HAS a postadresse — this is the field behind the kommunenummer leak
+  });
+
+  it("kommunenummer/poststed remain at top level — existing consumers must not break", () => {
+    const u = mapUnit(EQUINOR_FULL, "hovedenhet");
+    expect(u.kommunenummer).toBe("1103");
+    expect(u.poststed).toBe("STAVANGER");
+  });
+
+  it("never emits person identifiers at any depth", () => {
+    const json = JSON.stringify(mapUnit(EQUINOR_FULL, "hovedenhet"));
+    expect(json).not.toContain("fodselsdato");
+    expect(json).not.toContain("erDoed");
   });
 });

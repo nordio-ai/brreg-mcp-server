@@ -22,6 +22,43 @@ import { orgnr, isNaturalPerson } from "../schemas.js";
 
 export type UnitType = "hovedenhet" | "underenhet";
 
+/** brreg returns the same address shape for forretnings-, belliggenhets- and postadresse. */
+export interface Address {
+  adresse?: string[];
+  postnummer?: string;
+  poststed?: string;
+  kommunenummer?: string;
+  kommune?: string;
+  landkode?: string;
+  land?: string;
+}
+
+/** A NACE code with its official description. naeringskode1 is primary; 2 and 3 are real and were dropped. */
+export interface NaceCode {
+  kode?: string;
+  beskrivelse?: string;
+}
+
+/** Share capital. Carries its own valuta — do not compare `belop` across companies without it. */
+export interface Kapital {
+  belop?: number;
+  antallAksjer?: number;
+  type?: string;
+  valuta?: string;
+  innfortDato?: string;
+}
+
+/**
+ * One prior registered name with its validity window. The brief for this task described
+ * `historiskeNavn` as `string[]` — live data (verified against EQUINOR_FULL, captured 2026-07-20)
+ * shows it is an array of these objects, not bare strings. Typed against the real payload.
+ */
+export interface HistoriskNavn {
+  navn?: string;
+  fraDato?: string;
+  tilDato?: string;
+}
+
 export interface Unit {
   organisasjonsnummer: string;
   navn?: string;
@@ -79,6 +116,63 @@ export interface Unit {
   /** Present only for a dissolved unit. Its presence IS the deleted signal. */
   slettedato?: string;
   overordnetEnhet?: string;
+
+  /**
+   * Full address objects. `kommunenummer`/`poststed` above are kept as flattened conveniences
+   * because existing consumers read them — this adds reach without breaking the contract.
+   *
+   * postadresse is why the kommunenummer filter leaks: brreg matches an address that is not
+   * necessarily forretningsadresse, which is how GOLDILOCKS BIDCO AS (Bergen) answered an Oslo
+   * query. Exposing both lets a caller see the discrepancy instead of inheriting it.
+   */
+  forretningsadresse?: Address;
+  beliggenhetsadresse?: Address;
+  postadresse?: Address;
+
+  /** Secondary/tertiary industry. The eval found 88.101 as a second code for home nursing — invisible while only naeringskode1 was mapped. */
+  naeringskode2?: NaceCode;
+  naeringskode3?: NaceCode;
+
+  /** Founding date. Core lead-qualification signal; absent from output until now. */
+  stiftelsesdato?: string;
+  registreringsdatoEnhetsregisteret?: string;
+  registreringsdatoForetaksregisteret?: string;
+
+  /**
+   * The year of the most recent annual accounts brreg holds — the register's OWN answer to the
+   * question get_financials computes as `stale_months`. Cheaper and more authoritative than
+   * inferring recency from a fetched statement.
+   */
+  sisteInnsendteAarsregnskap?: string;
+
+  registrertIForetaksregisteret?: boolean;
+  registrertIStiftelsesregisteret?: boolean;
+  registrertIFrivillighetsregisteret?: boolean;
+  registrertIPartiregisteret?: boolean;
+  frivilligMvaRegistrertBeskrivelser?: string[];
+  registreringsdatoMerverdiavgiftsregisteret?: string;
+  registreringsdatoFrivilligMerverdiavgiftsregisteret?: string;
+  registreringsdatoAntallAnsatteEnhetsregisteret?: string;
+  registreringsdatoAntallAnsatteNAVAaregisteret?: string;
+
+  institusjonellSektorkode?: NaceCode;
+  /** Group membership — bears directly on the filed_no_revenue_line holding-company branch. */
+  erIKonsern?: boolean;
+  /**
+   * Share capital. **An OBJECT, not a number** — {belop, antallAksjer, type, valuta, innfortDato}.
+   * Typing this as `number` and mapping it with a `typeof === "number"` guard emits null for every
+   * company in the register and fails nothing: a silent total data loss that looks like "no company
+   * reports capital". Verified live 2026-07-20 on 923609016: belop 5976872600, valuta NOK.
+   * Note it carries its OWN valuta — never compare belop across companies without reading it.
+   */
+  kapital?: Kapital;
+  maalform?: string;
+  vedtektsdato?: string;
+  vedtektsfestetFormaal?: string[];
+  aktivitet?: string[];
+  historiskeNavn?: HistoriskNavn[];
+  underTvangsavviklingEllerTvangsopplosning?: boolean;
+  paategninger?: unknown[];
 }
 
 interface RawUnit {
@@ -87,8 +181,8 @@ interface RawUnit {
   organisasjonsform?: { kode?: string };
   antallAnsatte?: number;
   naeringskode1?: { kode?: string; beskrivelse?: string };
-  forretningsadresse?: { kommunenummer?: string; poststed?: string };
-  beliggenhetsadresse?: { kommunenummer?: string; poststed?: string };
+  forretningsadresse?: Address;
+  beliggenhetsadresse?: Address;
   registrertIMvaregisteret?: boolean;
   konkurs?: boolean;
   underAvvikling?: boolean;
@@ -99,6 +193,33 @@ interface RawUnit {
   harRegistrertAntallAnsatte?: boolean;
   slettedato?: string;
   overordnetEnhet?: string;
+
+  postadresse?: Address;
+  naeringskode2?: NaceCode;
+  naeringskode3?: NaceCode;
+  stiftelsesdato?: string;
+  registreringsdatoEnhetsregisteret?: string;
+  registreringsdatoForetaksregisteret?: string;
+  sisteInnsendteAarsregnskap?: string;
+  registrertIForetaksregisteret?: boolean;
+  registrertIStiftelsesregisteret?: boolean;
+  registrertIFrivillighetsregisteret?: boolean;
+  registrertIPartiregisteret?: boolean;
+  frivilligMvaRegistrertBeskrivelser?: string[];
+  registreringsdatoMerverdiavgiftsregisteret?: string;
+  registreringsdatoFrivilligMerverdiavgiftsregisteret?: string;
+  registreringsdatoAntallAnsatteEnhetsregisteret?: string;
+  registreringsdatoAntallAnsatteNAVAaregisteret?: string;
+  institusjonellSektorkode?: NaceCode;
+  erIKonsern?: boolean;
+  kapital?: Kapital;
+  maalform?: string;
+  vedtektsdato?: string;
+  vedtektsfestetFormaal?: string[];
+  aktivitet?: string[];
+  historiskeNavn?: HistoriskNavn[];
+  underTvangsavviklingEllerTvangsopplosning?: boolean;
+  paategninger?: unknown[];
 }
 
 export function mapUnit(raw: RawUnit, unitType: UnitType): Unit {
@@ -128,6 +249,35 @@ export function mapUnit(raw: RawUnit, unitType: UnitType): Unit {
     hjemmeside: raw.hjemmeside,
     slettedato: raw.slettedato,
     overordnetEnhet: raw.overordnetEnhet,
+
+    forretningsadresse: raw.forretningsadresse,
+    beliggenhetsadresse: raw.beliggenhetsadresse,
+    postadresse: raw.postadresse,
+    naeringskode2: raw.naeringskode2,
+    naeringskode3: raw.naeringskode3,
+    stiftelsesdato: raw.stiftelsesdato,
+    registreringsdatoEnhetsregisteret: raw.registreringsdatoEnhetsregisteret,
+    registreringsdatoForetaksregisteret: raw.registreringsdatoForetaksregisteret,
+    sisteInnsendteAarsregnskap: raw.sisteInnsendteAarsregnskap,
+    registrertIForetaksregisteret: raw.registrertIForetaksregisteret,
+    registrertIStiftelsesregisteret: raw.registrertIStiftelsesregisteret,
+    registrertIFrivillighetsregisteret: raw.registrertIFrivillighetsregisteret,
+    registrertIPartiregisteret: raw.registrertIPartiregisteret,
+    frivilligMvaRegistrertBeskrivelser: raw.frivilligMvaRegistrertBeskrivelser,
+    registreringsdatoMerverdiavgiftsregisteret: raw.registreringsdatoMerverdiavgiftsregisteret,
+    registreringsdatoFrivilligMerverdiavgiftsregisteret: raw.registreringsdatoFrivilligMerverdiavgiftsregisteret,
+    registreringsdatoAntallAnsatteEnhetsregisteret: raw.registreringsdatoAntallAnsatteEnhetsregisteret,
+    registreringsdatoAntallAnsatteNAVAaregisteret: raw.registreringsdatoAntallAnsatteNAVAaregisteret,
+    institusjonellSektorkode: raw.institusjonellSektorkode,
+    erIKonsern: raw.erIKonsern,
+    kapital: raw.kapital,
+    maalform: raw.maalform,
+    vedtektsdato: raw.vedtektsdato,
+    vedtektsfestetFormaal: raw.vedtektsfestetFormaal,
+    aktivitet: raw.aktivitet,
+    historiskeNavn: raw.historiskeNavn,
+    underTvangsavviklingEllerTvangsopplosning: raw.underTvangsavviklingEllerTvangsopplosning,
+    paategninger: raw.paategninger,
   };
 }
 
