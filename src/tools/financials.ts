@@ -28,33 +28,102 @@ export interface Financials {
   /** Never defaulted, never inferred. No FX conversion — an exchange rate has no place in a register client. */
   valuta?: string;
   regnskapstype?: "SELSKAP" | "KONSERN";
+  /** Org form of the FILING ENTITY (ASA, AS, ...) — a fact about this filing, not a get_units lookup. */
+  organisasjonsform?: string;
+  /** brreg's OWN parent-company flag — what `filed_no_revenue_line` used to only infer. */
+  morselskap?: boolean;
+  /** Accounts filed during winding-up of the company. */
+  avviklingsregnskap?: boolean;
+  /** Presentation format: "store" (large-entity rules) | "smaa" (small-entity rules). */
+  oppstillingsplan?: string;
+  /** "Small enterprise" accounting-rules flag — distinct from company size in headcount/revenue terms. */
+  smaaForetak?: boolean;
+  /** Accounting-rules regime, e.g. "regnskapslovenAlminneligRegler" or "forenkletAnvendelseIFRS". */
+  regnskapsregler?: string;
+  regnskapsperiodeFra?: string;
+  regnskapsperiodeTil?: string;
+  ikkeRevidertAarsregnskap?: boolean;
+  fravalgRevisjon?: boolean;
+
   /** null when the company filed no operating-revenue line. NEVER 0. */
   driftsinntekter?: number | null;
   driftsresultat?: number | null;
+  sumDriftskostnad?: number | null;
   aarsresultat?: number | null;
+  ordinaertResultatFoerSkattekostnad?: number | null;
+  /** Net finance result — why aarsresultat can diverge sharply from driftsresultat. */
+  nettoFinans?: number | null;
+  sumFinansinntekter?: number | null;
+  sumFinanskostnad?: number | null;
+
+  /** Balance sheet. Absent → null, never 0 — a holding company files these WITHOUT a revenue line. */
   sumEiendeler?: number | null;
+  sumOmloepsmidler?: number | null;
+  sumAnleggsmidler?: number | null;
   sumEgenkapital?: number | null;
+  sumOpptjentEgenkapital?: number | null;
+  sumInnskuttEgenkapital?: number | null;
+  sumGjeld?: number | null;
+  sumKortsiktigGjeld?: number | null;
+  sumLangsiktigGjeld?: number | null;
+  sumEgenkapitalGjeld?: number | null;
+
   /** Accounts lag the register. 42.8% of "current" filings were ~18 months old in the real run. */
   stale_months?: number;
   reason?: string;
 }
 
-/** Raw shape, verified against live payloads 2026-07-14. Only the paths we actually read. */
+/**
+ * Raw shape, verified against live payloads 2026-07-14 and re-verified 2026-07-21 (Task 4) against
+ * a full capture of both 923609016 and 918035443. Only the paths we actually read.
+ *
+ * Two keys below are brreg's OWN typos, not ours, and must be copied exactly — a "corrected"
+ * spelling here compiles cleanly and then reads `undefined` forever:
+ *   - `regnkapsprinsipper` — missing the `s` in "regnskaps".
+ *   - `sumInnskuttEgenkaptial` — the `ia` is transposed.
+ */
 interface RawRegnskap {
   regnskapstype?: string;
   valuta?: string;
+  avviklingsregnskap?: boolean;
+  oppstillingsplan?: string;
   regnskapsperiode?: { fraDato?: string; tilDato?: string };
-  virksomhet?: { organisasjonsform?: string };
+  virksomhet?: { organisasjonsnummer?: string; organisasjonsform?: string; morselskap?: boolean };
+  revisjon?: { ikkeRevidertAarsregnskap?: boolean; fravalgRevisjon?: boolean };
+  regnkapsprinsipper?: { smaaForetak?: boolean; regnskapsregler?: string };
   resultatregnskapResultat?: {
+    ordinaertResultatFoerSkattekostnad?: number;
     aarsresultat?: number;
+    finansresultat?: {
+      nettoFinans?: number;
+      finansinntekt?: { sumFinansinntekter?: number };
+      finanskostnad?: { sumFinanskostnad?: number };
+    };
     driftsresultat?: {
       driftsresultat?: number;
       // `{}` for a holding company — sumDriftsinntekter simply absent.
       driftsinntekter?: { sumDriftsinntekter?: number };
+      driftskostnad?: { sumDriftskostnad?: number };
     };
   };
-  eiendeler?: { sumEiendeler?: number };
-  egenkapitalGjeld?: { egenkapital?: { sumEgenkapital?: number } };
+  eiendeler?: {
+    sumEiendeler?: number;
+    omloepsmidler?: { sumOmloepsmidler?: number }; // note `oe`, not `o`
+    anleggsmidler?: { sumAnleggsmidler?: number };
+  };
+  egenkapitalGjeld?: {
+    sumEgenkapitalGjeld?: number;
+    egenkapital?: {
+      sumEgenkapital?: number;
+      opptjentEgenkapital?: { sumOpptjentEgenkapital?: number };
+      innskuttEgenkapital?: { sumInnskuttEgenkaptial?: number };
+    };
+    gjeldOversikt?: {
+      sumGjeld?: number;
+      kortsiktigGjeld?: { sumKortsiktigGjeld?: number };
+      langsiktigGjeld?: { sumLangsiktigGjeld?: number };
+    };
+  };
 }
 
 /** absent → null, never 0. The single most important line in this file. */
@@ -80,17 +149,44 @@ export function mapRegnskap(raw: RawRegnskap, now: Date): Result<Financials> {
   const dr = raw.resultatregnskapResultat?.driftsresultat;
   const revenue = num(dr?.driftsinntekter?.sumDriftsinntekter);
   const tilDato = raw.regnskapsperiode?.tilDato;
+  const fr = raw.resultatregnskapResultat?.finansresultat;
+  const ek = raw.egenkapitalGjeld?.egenkapital;
+  const gjeld = raw.egenkapitalGjeld?.gjeldOversikt;
 
   const base: Financials = {
     status: revenue === null ? "filed_no_revenue_line" : "filed",
     aar: tilDato ? Number(tilDato.slice(0, 4)) : undefined,
     valuta: raw.valuta,
     regnskapstype: raw.regnskapstype === "KONSERN" ? "KONSERN" : "SELSKAP",
+    organisasjonsform: raw.virksomhet?.organisasjonsform,
+    morselskap: raw.virksomhet?.morselskap,
+    avviklingsregnskap: raw.avviklingsregnskap,
+    oppstillingsplan: raw.oppstillingsplan,
+    smaaForetak: raw.regnkapsprinsipper?.smaaForetak,
+    regnskapsregler: raw.regnkapsprinsipper?.regnskapsregler,
+    regnskapsperiodeFra: raw.regnskapsperiode?.fraDato,
+    regnskapsperiodeTil: tilDato,
+    ikkeRevidertAarsregnskap: raw.revisjon?.ikkeRevidertAarsregnskap,
+    fravalgRevisjon: raw.revisjon?.fravalgRevisjon,
     driftsinntekter: revenue,
     driftsresultat: num(dr?.driftsresultat),
+    sumDriftskostnad: num(dr?.driftskostnad?.sumDriftskostnad),
     aarsresultat: num(raw.resultatregnskapResultat?.aarsresultat),
+    ordinaertResultatFoerSkattekostnad: num(raw.resultatregnskapResultat?.ordinaertResultatFoerSkattekostnad),
+    nettoFinans: num(fr?.nettoFinans),
+    sumFinansinntekter: num(fr?.finansinntekt?.sumFinansinntekter),
+    sumFinanskostnad: num(fr?.finanskostnad?.sumFinanskostnad),
     sumEiendeler: num(raw.eiendeler?.sumEiendeler),
-    sumEgenkapital: num(raw.egenkapitalGjeld?.egenkapital?.sumEgenkapital),
+    sumOmloepsmidler: num(raw.eiendeler?.omloepsmidler?.sumOmloepsmidler),
+    sumAnleggsmidler: num(raw.eiendeler?.anleggsmidler?.sumAnleggsmidler),
+    sumEgenkapital: num(ek?.sumEgenkapital),
+    sumOpptjentEgenkapital: num(ek?.opptjentEgenkapital?.sumOpptjentEgenkapital),
+    // Reads upstream's own transposed-typo key (sumInnskuttEgenkaptial) — see RawRegnskap doc comment.
+    sumInnskuttEgenkapital: num(ek?.innskuttEgenkapital?.sumInnskuttEgenkaptial),
+    sumGjeld: num(gjeld?.sumGjeld),
+    sumKortsiktigGjeld: num(gjeld?.kortsiktigGjeld?.sumKortsiktigGjeld),
+    sumLangsiktigGjeld: num(gjeld?.langsiktigGjeld?.sumLangsiktigGjeld),
+    sumEgenkapitalGjeld: num(raw.egenkapitalGjeld?.sumEgenkapitalGjeld),
     stale_months: monthsSince(tilDato, now),
   };
 
@@ -198,7 +294,11 @@ export function makeFinancialsTool(deps: FinancialsDeps = {}): ToolDef {
       "  • `not_applicable` — ENK (sole proprietorships) do not file at all. ~74% of the register.\n\n" +
       "Coverage is honest: ~99% for AS, 0% for ENK. `valuta` is ALWAYS returned and varies (Equinor " +
       "files in USD) — never compare revenue across companies without reading it. Only the latest filed " +
-      "year is available; `aar` and `stale_months` tell you how old it is. No trends, no FX conversion.",
+      "year is available; `aar` and `stale_months` tell you how old it is. No trends, no FX conversion.\n\n" +
+      "Full balance sheet (assets, equity split, current/non-current liabilities), finance result, " +
+      "accounting period, audit flags and `morselskap` (brreg's own parent-company flag, not an " +
+      "inference) are all included. Every monetary field follows the same rule as `driftsinntekter`: " +
+      "absent on the filing means `null`, never `0`.",
     inputSchema: {
       orgnrs: z.array(orgnr).min(1).max(200).describe("9-digit orgnrs. One call handles many."),
       statement_type: statementType

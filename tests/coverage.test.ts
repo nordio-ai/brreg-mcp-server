@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { mapUnit } from "../src/tools/units.js";
+import { mapRegnskap } from "../src/tools/financials.js";
 import { EQUINOR_FULL, SUBUNIT_FULL } from "./fixtures/enheter.js";
+import { EQUINOR_USD } from "./fixtures/regnskap.js";
 
 /**
  * [fixture] Upstream-vs-exposed parity.
@@ -72,5 +74,90 @@ describe("[fixture] every upstream field is mapped or explicitly excluded — su
       return !mapped.has(k);
     });
     expect(dropped, `unmapped upstream fields: ${dropped.join(", ")}`).toEqual([]);
+  });
+});
+
+/**
+ * [fixture] Task 4's own guard: same defect class, on /regnskapsregisteret.
+ *
+ * /regnskap does NOT shadow /enheter's shallow shape: it is 13 top-level keys nesting three deep
+ * to 33 leaf figures, and mapRegnskap()'s output field names rarely match the upstream path
+ * (`sumOmloepsmidler` comes from `eiendeler.omloepsmidler.sumOmloepsmidler`). A plain
+ * `Object.keys()` comparison, as used for /enheter above, would not even line up here — it would
+ * compare 13 upstream keys against ~30 output fields and call every one of them "dropped". So this
+ * guard flattens the raw payload to dotted leaf paths first, then checks each leaf is accounted
+ * for by PATH_TO_FIELD (mapped, possibly under a different name) or KNOWN_UNMAPPED_FINANCIALS
+ * (excluded, with a reason a reviewer can check independently — same bar as the /enheter guards).
+ */
+function leafPaths(obj: Record<string, unknown>, prefix = ""): string[] {
+  const paths: string[] = [];
+  for (const [k, v] of Object.entries(obj)) {
+    const path = prefix ? `${prefix}.${k}` : k;
+    if (v !== null && typeof v === "object" && !Array.isArray(v)) {
+      paths.push(...leafPaths(v as Record<string, unknown>, path));
+    } else {
+      paths.push(path);
+    }
+  }
+  return paths;
+}
+
+/** Every upstream leaf path mapRegnskap() reads, mapped to the output field it becomes. */
+const PATH_TO_FIELD: Record<string, string> = {
+  regnskapstype: "regnskapstype",
+  valuta: "valuta",
+  avviklingsregnskap: "avviklingsregnskap",
+  oppstillingsplan: "oppstillingsplan",
+  "regnskapsperiode.fraDato": "regnskapsperiodeFra",
+  "regnskapsperiode.tilDato": "regnskapsperiodeTil",
+  "virksomhet.organisasjonsform": "organisasjonsform",
+  "virksomhet.morselskap": "morselskap",
+  "revisjon.ikkeRevidertAarsregnskap": "ikkeRevidertAarsregnskap",
+  "revisjon.fravalgRevisjon": "fravalgRevisjon",
+  "regnkapsprinsipper.smaaForetak": "smaaForetak",
+  "regnkapsprinsipper.regnskapsregler": "regnskapsregler",
+  "resultatregnskapResultat.ordinaertResultatFoerSkattekostnad": "ordinaertResultatFoerSkattekostnad",
+  "resultatregnskapResultat.aarsresultat": "aarsresultat",
+  "resultatregnskapResultat.finansresultat.nettoFinans": "nettoFinans",
+  "resultatregnskapResultat.finansresultat.finansinntekt.sumFinansinntekter": "sumFinansinntekter",
+  "resultatregnskapResultat.finansresultat.finanskostnad.sumFinanskostnad": "sumFinanskostnad",
+  "resultatregnskapResultat.driftsresultat.driftsresultat": "driftsresultat",
+  "resultatregnskapResultat.driftsresultat.driftsinntekter.sumDriftsinntekter": "driftsinntekter",
+  "resultatregnskapResultat.driftsresultat.driftskostnad.sumDriftskostnad": "sumDriftskostnad",
+  "eiendeler.sumEiendeler": "sumEiendeler",
+  "eiendeler.omloepsmidler.sumOmloepsmidler": "sumOmloepsmidler",
+  "eiendeler.anleggsmidler.sumAnleggsmidler": "sumAnleggsmidler",
+  "egenkapitalGjeld.sumEgenkapitalGjeld": "sumEgenkapitalGjeld",
+  "egenkapitalGjeld.egenkapital.sumEgenkapital": "sumEgenkapital",
+  "egenkapitalGjeld.egenkapital.opptjentEgenkapital.sumOpptjentEgenkapital": "sumOpptjentEgenkapital",
+  "egenkapitalGjeld.egenkapital.innskuttEgenkapital.sumInnskuttEgenkaptial": "sumInnskuttEgenkapital",
+  "egenkapitalGjeld.gjeldOversikt.sumGjeld": "sumGjeld",
+  "egenkapitalGjeld.gjeldOversikt.kortsiktigGjeld.sumKortsiktigGjeld": "sumKortsiktigGjeld",
+  "egenkapitalGjeld.gjeldOversikt.langsiktigGjeld.sumLangsiktigGjeld": "sumLangsiktigGjeld",
+};
+
+const KNOWN_UNMAPPED_FINANCIALS = new Set([
+  // brreg's internal filing-record id. Not a fact about the company, and every caller already
+  // has the orgnr they requested — same envelope reasoning as `_links` above.
+  "id",
+  // brreg's internal journal/registration number for the filing. Same reasoning as `id`.
+  "journalnr",
+  // Redundant with the orgnr the caller supplied as the request key.
+  "virksomhet.organisasjonsnummer",
+]);
+
+describe("[fixture] every upstream leaf is mapped or explicitly excluded — financials", () => {
+  it("no leaf from a real /regnskap payload is silently dropped", () => {
+    const res = mapRegnskap(EQUINOR_USD[0]!, new Date("2026-07-21T00:00:00Z"));
+    expect(res.status).toBe("ok");
+    if (res.status !== "ok") return;
+    const mapped = new Set(Object.keys(res.data));
+    const leaves = leafPaths(EQUINOR_USD[0] as unknown as Record<string, unknown>);
+    const dropped = leaves.filter((path) => {
+      if (KNOWN_UNMAPPED_FINANCIALS.has(path)) return false;
+      const field = PATH_TO_FIELD[path];
+      return !field || !mapped.has(field);
+    });
+    expect(dropped, `unmapped upstream leaves: ${dropped.join(", ")}`).toEqual([]);
   });
 });

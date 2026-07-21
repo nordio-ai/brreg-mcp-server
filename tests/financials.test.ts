@@ -142,3 +142,73 @@ describe("[fixture] get_financials — staleness and scope", () => {
     expect(keys).not.toContain("yoy");
   });
 });
+
+describe("[fixture] full financial attribute coverage", () => {
+  it("exposes the liability side and current/non-current splits, not just the totals", () => {
+    const res = mapRegnskap(EQUINOR_USD[0]!, NOW);
+    expect(res.status).toBe("ok");
+    if (res.status !== "ok") return;
+    expect(res.data.sumOmloepsmidler).toBe(45079000000);
+    expect(res.data.sumAnleggsmidler).toBe(64071000000);
+    expect(res.data.sumGjeld).toBe(68060000000);
+    expect(res.data.sumKortsiktigGjeld).toBe(42024000000);
+    expect(res.data.sumLangsiktigGjeld).toBe(26036000000);
+    expect(res.data.sumEgenkapitalGjeld).toBe(109150000000);
+  });
+
+  it("exposes the finance result and its income/expense breakdown", () => {
+    const res = mapRegnskap(EQUINOR_USD[0]!, NOW);
+    if (res.status !== "ok") throw new Error("expected ok");
+    expect(res.data.nettoFinans).toBe(-2179000000);
+    expect(res.data.sumFinansinntekter).toBe(516000000);
+    expect(res.data.sumFinanskostnad).toBe(2695000000);
+    expect(res.data.ordinaertResultatFoerSkattekostnad).toBe(8168000000);
+    expect(res.data.sumDriftskostnad).toBe(62196000000);
+  });
+
+  it("exposes the accounting period as regnskapsperiode.fraDato/tilDato, not a flat field", () => {
+    const res = mapRegnskap(EQUINOR_USD[0]!, NOW);
+    if (res.status !== "ok") throw new Error("expected ok");
+    expect(res.data.regnskapsperiodeFra).toBe("2024-01-01");
+    expect(res.data.regnskapsperiodeTil).toBe("2024-12-31");
+  });
+
+  it("exposes the audit flags and filing-format metadata", () => {
+    const res = mapRegnskap(EQUINOR_USD[0]!, NOW);
+    if (res.status !== "ok") throw new Error("expected ok");
+    expect(res.data.ikkeRevidertAarsregnskap).toBe(false);
+    expect(res.data.fravalgRevisjon).toBe(false);
+    expect(res.data.oppstillingsplan).toBe("store");
+    expect(res.data.avviklingsregnskap).toBe(false);
+    expect(res.data.organisasjonsform).toBe("ASA");
+    expect(res.data.smaaForetak).toBe(false);
+    expect(res.data.regnskapsregler).toBe("forenkletAnvendelseIFRS");
+  });
+
+  it("exposes the capital-structure split, reading brreg's own transposed-typo key verbatim", () => {
+    const res = mapRegnskap(EQUINOR_USD[0]!, NOW);
+    if (res.status !== "ok") throw new Error("expected ok");
+    expect(res.data.sumOpptjentEgenkapital).toBe(40038000000);
+    expect(res.data.sumInnskuttEgenkapital).toBe(1052000000); // sourced from upstream sumInnskuttEgenkaptial
+  });
+
+  /**
+   * THE CITATION, NOT THE INFERENCE. `filed_no_revenue_line` used to be the only signal that a
+   * company "looks like" a holding company. `virksomhet.morselskap` is brreg SAYING SO.
+   */
+  it("morselskap is brreg's own parent-company flag, not an inference — surfaced for the holding case", () => {
+    const res = mapRegnskap(HOLDING_NO_REVENUE_LINE[0]!, NOW);
+    expect(res.status).toBe("ok");
+    if (res.status !== "ok") return;
+    expect(res.data.morselskap).toBe(true);
+    expect(res.data.status).toBe("filed_no_revenue_line");
+  });
+
+  it("the holding company's fuller balance sheet is intact under the new fields too", () => {
+    const res = mapRegnskap(HOLDING_NO_REVENUE_LINE[0]!, NOW);
+    if (res.status !== "ok") throw new Error("expected ok");
+    expect(res.data.sumGjeld).toBe(5423353000);
+    expect(res.data.sumEgenkapitalGjeld).toBe(6934038000);
+    expect(res.data.driftsinntekter).toBeNull(); // still the trap, still null, never 0
+  });
+});
