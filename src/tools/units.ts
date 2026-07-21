@@ -101,7 +101,16 @@ export interface Unit {
   poststed?: string;
   registrertIMvaregisteret?: boolean;
   konkurs?: boolean;
+  /**
+   * Only present once `konkurs` is true — the date bankruptcy proceedings opened. Absent on a
+   * healthy unit, which is why no fixture before this one ever exercised it (verified live
+   * 2026-07-21 against a real bankrupt AS via `?konkurs=true` — every healthy fixture in this repo
+   * has `konkurs: false` and simply never carries the key).
+   */
+  konkursdato?: string;
   underAvvikling?: boolean;
+  /** Only present once `underAvvikling` is true. Same absent-on-healthy pattern as konkursdato. */
+  underAvviklingDato?: string;
   /**
    * CONTACT DATA. brreg holds it, and an earlier version of this server told agents it did not.
    *
@@ -202,7 +211,19 @@ export interface Unit {
   aktivitet?: string[];
   historiskeNavn?: HistoriskNavn[];
   underTvangsavviklingEllerTvangsopplosning?: boolean;
+  /**
+   * One of several reason-specific dates brreg exposes for a forced dissolution; this is the
+   * "missing annual accounts" ground. Only present once underTvangsavviklingEllerTvangsopplosning
+   * is true — verified live 2026-07-21 against a real unit via `?underTvangsavviklingEllerTvangsopplosning=true`.
+   * Other reason-codes (missing auditor, missing board) may exist on brreg's side but were not
+   * observed in this session; add them the same way if/when a live sample surfaces one.
+   */
+  tvangsopplostPgaManglendeRegnskapDato?: string;
   paategninger?: unknown[];
+  /** The date the unit opted out of statutory audit — small-AS territory, not distress-specific. */
+  fravalgRevisjonDato?: string;
+  /** The board/owner decision date behind fravalgRevisjonDato — distinct date, same opt-out. */
+  fravalgRevisjonBeslutningsDato?: string;
 
   /**
    * Per-field evidence sidecar for the fields in FIELD_REGISTRY — lets a diligence consumer tell
@@ -223,7 +244,9 @@ interface RawUnit {
   beliggenhetsadresse?: Address;
   registrertIMvaregisteret?: boolean;
   konkurs?: boolean;
+  konkursdato?: string;
   underAvvikling?: boolean;
+  underAvviklingDato?: string;
   epostadresse?: string;
   telefon?: string;
   mobil?: string;
@@ -262,7 +285,10 @@ interface RawUnit {
   aktivitet?: string[];
   historiskeNavn?: HistoriskNavn[];
   underTvangsavviklingEllerTvangsopplosning?: boolean;
+  tvangsopplostPgaManglendeRegnskapDato?: string;
   paategninger?: unknown[];
+  fravalgRevisjonDato?: string;
+  fravalgRevisjonBeslutningsDato?: string;
 }
 
 /**
@@ -357,7 +383,9 @@ export function mapUnit(raw: RawUnit, unitType: UnitType, opts: MapUnitOpts = {}
     poststed: addr?.poststed,
     registrertIMvaregisteret: raw.registrertIMvaregisteret,
     konkurs: raw.konkurs,
+    konkursdato: raw.konkursdato,
     underAvvikling: raw.underAvvikling,
+    underAvviklingDato: raw.underAvviklingDato,
     epostadresse: raw.epostadresse,
     telefon: raw.telefon,
     mobil: raw.mobil,
@@ -397,7 +425,10 @@ export function mapUnit(raw: RawUnit, unitType: UnitType, opts: MapUnitOpts = {}
     aktivitet: raw.aktivitet,
     historiskeNavn: raw.historiskeNavn,
     underTvangsavviklingEllerTvangsopplosning: raw.underTvangsavviklingEllerTvangsopplosning,
+    tvangsopplostPgaManglendeRegnskapDato: raw.tvangsopplostPgaManglendeRegnskapDato,
     paategninger: raw.paategninger,
+    fravalgRevisjonDato: raw.fravalgRevisjonDato,
+    fravalgRevisjonBeslutningsDato: raw.fravalgRevisjonBeslutningsDato,
     // RawUnit has no index signature (it's a fixed, named shape); buildFieldEvidence needs one
     // for its dynamic `raw[source_path]` lookup. The cast is narrow and boundary-only — see
     // EvidenceSource's doc comment in field-registry.ts.

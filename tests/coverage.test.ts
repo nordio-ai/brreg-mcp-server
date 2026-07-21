@@ -1,7 +1,13 @@
 import { describe, it, expect } from "vitest";
 import { mapUnit } from "../src/tools/units.js";
 import { mapRegnskap } from "../src/tools/financials.js";
-import { EQUINOR_FULL, SUBUNIT_FULL } from "./fixtures/enheter.js";
+import {
+  EQUINOR_FULL,
+  SUBUNIT_FULL,
+  BANKRUPT_UNIT,
+  UNDER_AVVIKLING_UNIT,
+  TVANGSOPPLOST_UNIT,
+} from "./fixtures/enheter.js";
 import { EQUINOR_USD } from "./fixtures/regnskap.js";
 
 /**
@@ -70,6 +76,39 @@ describe("[fixture] every upstream field is mapped or explicitly excluded — su
     const mapped = new Set(Object.keys(mapUnit(SUBUNIT_FULL, "underenhet")));
     const dropped = Object.keys(SUBUNIT_FULL).filter((k) => {
       if (KNOWN_UNMAPPED_SUBUNIT.has(k)) return false;
+      if (DERIVED[k] && mapped.has(DERIVED[k])) return false;
+      return !mapped.has(k);
+    });
+    expect(dropped, `unmapped upstream fields: ${dropped.join(", ")}`).toEqual([]);
+  });
+});
+
+/**
+ * [fixture] The coverage guard's own blind spot, closed.
+ *
+ * KNOWN_UNMAPPED/KNOWN_UNMAPPED_SUBUNIT above only ever ran against HEALTHY units — EQUINOR_FULL
+ * and SUBUNIT_FULL both have konkurs/underAvvikling/underTvangsavviklingEllerTvangsopplosning
+ * present but false. Their companion DATE fields (konkursdato, underAvviklingDato,
+ * tvangsopplostPgaManglendeRegnskapDato) only exist on brreg's side once the matching flag is
+ * true — so a healthy-only fixture set can never see them "dropped"; the key is simply never in
+ * the payload to compare against. Confirmed live 2026-07-21 (Frank): a bankrupt unit has
+ * `konkurs`, `konkursdato`, `underAvvikling` that a healthy one lacks. Same reasoning as the
+ * KNOWN_UNMAPPED guards above, run against three real distressed units instead of a healthy one.
+ */
+const KNOWN_UNMAPPED_DISTRESSED = new Set([
+  "_links",
+  "respons_klasse",
+]);
+
+describe("[fixture] every upstream field is mapped or explicitly excluded — distressed units", () => {
+  it.each([
+    ["bankrupt (konkurs)", BANKRUPT_UNIT],
+    ["under voluntary liquidation (underAvvikling)", UNDER_AVVIKLING_UNIT],
+    ["forcibly dissolved (tvangsopplost)", TVANGSOPPLOST_UNIT],
+  ])("no field from a real %s payload is silently dropped", (_label, fixture) => {
+    const mapped = new Set(Object.keys(mapUnit(fixture, "hovedenhet")));
+    const dropped = Object.keys(fixture).filter((k) => {
+      if (KNOWN_UNMAPPED_DISTRESSED.has(k)) return false;
       if (DERIVED[k] && mapped.has(DERIVED[k])) return false;
       return !mapped.has(k);
     });

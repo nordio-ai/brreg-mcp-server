@@ -247,3 +247,167 @@ export const SUBUNIT_FULL = {
   },
   respons_klasse: "Underenhet",
 };
+
+/**
+ * Distressed-unit fixtures — the coverage guard's blind spot Frank flagged live (2026-07-21):
+ * EQUINOR_FULL and every other fixture above is a HEALTHY unit, so `konkurs`/`underAvvikling`/
+ * `underTvangsavviklingEllerTvangsopplosning` are all present but false — and their companion
+ * DATE fields (konkursdato, underAvviklingDato, tvangsopplostPgaManglendeRegnskapDato) only exist
+ * on brreg's side once the corresponding flag flips true. A field that is absent-when-healthy and
+ * present-when-distressed never shows up as "dropped" against a healthy-only fixture set — the
+ * coverage guard was structurally unable to see it, not just unlucky not to.
+ *
+ * All three below are real companies (AS/DA — not ENK, so names are not personal data, per the
+ * convention set at the top of this file), captured live 2026-07-21:
+ *   curl -s "https://data.brreg.no/enhetsregisteret/api/enheter?konkurs=true&size=1"
+ *   curl -s https://data.brreg.no/enhetsregisteret/api/enheter/926455249   (the bankrupt one)
+ *   curl -s https://data.brreg.no/enhetsregisteret/api/enheter/878684672   (underAvvikling)
+ *   curl -s https://data.brreg.no/enhetsregisteret/api/enheter/931744682   (tvangsopplost)
+ */
+
+/** A real bankrupt AS. Surfaces konkursdato, and incidentally fravalgRevisjon{,Beslutnings}Dato. */
+export const BANKRUPT_UNIT = {
+  organisasjonsnummer: "926455249",
+  navn: "123 HOLDING AS",
+  organisasjonsform: { kode: "AS", beskrivelse: "Aksjeselskap" },
+  historiskeNavn: [
+    { navn: "PROSJEKT MONTASJE AS", fraDato: "2021-01-26 10:50:14", tilDato: "2022-03-03 13:14:17" },
+  ],
+  registreringsdatoEnhetsregisteret: "2021-01-26",
+  registrertIMvaregisteret: false,
+  naeringskode1: { kode: "46.830", beskrivelse: "Engroshandel med tømmer, trelast, byggevarer og sanitærutstyr" },
+  harRegistrertAntallAnsatte: false,
+  forretningsadresse: {
+    land: "Norge",
+    landkode: "NO",
+    postnummer: "4350",
+    poststed: "KLEPPE",
+    adresse: ["Jærvegen 537"],
+    kommune: "KLEPP",
+    kommunenummer: "1120",
+  },
+  stiftelsesdato: "2021-01-15",
+  institusjonellSektorkode: { kode: "2100", beskrivelse: "Private aksjeselskaper mv." },
+  registrertIForetaksregisteret: true,
+  registrertIStiftelsesregisteret: false,
+  registrertIFrivillighetsregisteret: false,
+  sisteInnsendteAarsregnskap: "2024",
+  konkurs: true,
+  konkursdato: "2026-02-27",
+  underAvvikling: false,
+  underTvangsavviklingEllerTvangsopplosning: false,
+  maalform: "Bokmål",
+  vedtektsdato: "2022-02-10",
+  vedtektsfestetFormaal: [
+    "Å drive virksomhet innenfor utvikling og investering i andre selskaper",
+    "og alt som står i forbindelse med de forannevnte virksomheter.",
+  ],
+  aktivitet: [
+    "Å drive virksomhet innenfor utvikling og investering i andre selskaper",
+    "og alt som står i forbindelse med de forannevnte virksomheter.",
+  ],
+  registreringsdatoForetaksregisteret: "2021-01-26",
+  registrertIPartiregisteret: false,
+  paategninger: [],
+  fravalgRevisjonDato: "2021-01-26",
+  fravalgRevisjonBeslutningsDato: "2021-01-15",
+  erIKonsern: false,
+  kapital: { belop: 30000, antallAksjer: 3000, type: "Aksjekapital", valuta: "NOK", innfortDato: "2021-01-26" },
+  respons_klasse: "Enhet",
+};
+
+/** A real DA under voluntary liquidation (not bankruptcy). Surfaces underAvviklingDato. */
+export const UNDER_AVVIKLING_UNIT = {
+  organisasjonsnummer: "878684672",
+  navn: "1000 & 1 DIGITALE EVENTYR DA",
+  organisasjonsform: { kode: "DA", beskrivelse: "Ansvarlig selskap med delt ansvar" },
+  historiskeNavn: [{ navn: "1000 & 1 DA", fraDato: "1997-07-09 18:31:12", tilDato: "1997-08-08 18:11:33" }],
+  postadresse: {
+    land: "Norge",
+    landkode: "NO",
+    postnummer: "0552",
+    poststed: "OSLO",
+    adresse: ["c/o Rutgersson", "Schous Plass 6/2"],
+    kommune: "OSLO",
+    kommunenummer: "0301",
+  },
+  registreringsdatoEnhetsregisteret: "1997-07-09",
+  registrertIMvaregisteret: false,
+  naeringskode1: { kode: "82.990", beskrivelse: "Annen forretningsmessig tjenesteyting ikke nevnt annet sted" },
+  harRegistrertAntallAnsatte: false,
+  forretningsadresse: {
+    land: "Norge",
+    landkode: "NO",
+    postnummer: "0459",
+    poststed: "OSLO",
+    adresse: ["Sagveien 17"],
+    kommune: "OSLO",
+    kommunenummer: "0301",
+  },
+  stiftelsesdato: "1997-06-16",
+  institusjonellSektorkode: { kode: "2300", beskrivelse: "Personlige foretak" },
+  registrertIForetaksregisteret: true,
+  registrertIStiftelsesregisteret: false,
+  registrertIFrivillighetsregisteret: false,
+  konkurs: false,
+  underAvvikling: true,
+  underAvviklingDato: "2026-07-15",
+  underTvangsavviklingEllerTvangsopplosning: false,
+  maalform: "Bokmål",
+  vedtektsdato: "1997-07-30",
+  vedtektsfestetFormaal: ["Konsept og manusutvukling, samt regi innen", "området interaktive medier."],
+  aktivitet: ["Strategi og konseptutvikling, samt manus og regi innen området", "interaktive medier."],
+  registreringsdatoForetaksregisteret: "1997-08-06",
+  registrertIPartiregisteret: false,
+  paategninger: [],
+  erIKonsern: false,
+  respons_klasse: "Enhet",
+};
+
+/** A real AS forcibly dissolved for missing accounts. Surfaces tvangsopplostPgaManglendeRegnskapDato. */
+export const TVANGSOPPLOST_UNIT = {
+  organisasjonsnummer: "931744682",
+  navn: "1779 HOLDING AS",
+  organisasjonsform: { kode: "AS", beskrivelse: "Aksjeselskap" },
+  historiskeNavn: [],
+  registreringsdatoEnhetsregisteret: "2023-07-20",
+  registrertIMvaregisteret: false,
+  naeringskode1: { kode: "00.000", beskrivelse: "Uoppgitt" },
+  harRegistrertAntallAnsatte: false,
+  forretningsadresse: {
+    land: "Norge",
+    landkode: "NO",
+    postnummer: "1779",
+    poststed: "HALDEN",
+    adresse: ["Hjortefaret 4"],
+    kommune: "HALDEN",
+    kommunenummer: "3101",
+  },
+  stiftelsesdato: "2023-06-06",
+  institusjonellSektorkode: { kode: "2100", beskrivelse: "Private aksjeselskaper mv." },
+  registrertIForetaksregisteret: true,
+  registrertIStiftelsesregisteret: false,
+  registrertIFrivillighetsregisteret: false,
+  sisteInnsendteAarsregnskap: "2023",
+  konkurs: false,
+  underAvvikling: false,
+  underTvangsavviklingEllerTvangsopplosning: true,
+  tvangsopplostPgaManglendeRegnskapDato: "2026-06-04",
+  maalform: "Bokmål",
+  vedtektsdato: "2023-06-06",
+  vedtektsfestetFormaal: [
+    "Investere i selskaper og eiendom og alt annet som naturlig faller",
+    "sammen med dette, herunder å delta i andre selskaper med lignende",
+    "virksomhet, kjøp og salg av aksjer, eller på annen måte gjøre seg",
+    "interessert i andre foretagende.",
+  ],
+  aktivitet: ["Holdingselskap."],
+  registreringsdatoForetaksregisteret: "2023-07-20",
+  registrertIPartiregisteret: false,
+  paategninger: [],
+  fravalgRevisjonDato: "2023-07-20",
+  fravalgRevisjonBeslutningsDato: "2023-06-06",
+  erIKonsern: false,
+  kapital: { belop: 30000, antallAksjer: 30000, type: "Aksjekapital", valuta: "NOK", innfortDato: "2023-07-20" },
+  respons_klasse: "Enhet",
+};
