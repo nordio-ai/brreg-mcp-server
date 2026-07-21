@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { mapUnit } from "../src/tools/units.js";
-import { EQUINOR_FULL } from "./fixtures/enheter.js";
+import { EQUINOR_FULL, SUBUNIT_FULL } from "./fixtures/enheter.js";
 
 /**
  * [fixture] Upstream-vs-exposed parity.
@@ -40,6 +40,34 @@ describe("[fixture] every upstream field is mapped or explicitly excluded", () =
     const mapped = new Set(Object.keys(mapUnit(EQUINOR_FULL, "hovedenhet")));
     const dropped = Object.keys(EQUINOR_FULL).filter((k) => {
       if (KNOWN_UNMAPPED.has(k)) return false;
+      if (DERIVED[k] && mapped.has(DERIVED[k])) return false;
+      return !mapped.has(k);
+    });
+    expect(dropped, `unmapped upstream fields: ${dropped.join(", ")}`).toEqual([]);
+  });
+});
+
+/**
+ * [fixture] Task 3's own guard: the same defect class, on the OTHER endpoint.
+ *
+ * /underenheter is not /enheter with fewer fields — it has its own field set (oppstartsdato,
+ * nedleggelsesdato, datoEierskifte, hjelpeenhetskode are real and Underenhet-exclusive or
+ * Underenhet-discovered; see src/tools/units.ts doc comments), and nothing before this test
+ * compared it against what mapUnit() actually carries through. Same shape as the /enheter guard
+ * above, same rule: an excluded field needs a reason a reviewer can check independently, not a
+ * shrug to get green.
+ */
+const KNOWN_UNMAPPED_SUBUNIT = new Set([
+  // Same HAL/envelope reasoning as KNOWN_UNMAPPED above — not a fact about the subunit.
+  "_links",
+  "respons_klasse",
+]);
+
+describe("[fixture] every upstream field is mapped or explicitly excluded — subunits", () => {
+  it("no field from a real /underenheter payload is silently dropped", () => {
+    const mapped = new Set(Object.keys(mapUnit(SUBUNIT_FULL, "underenhet")));
+    const dropped = Object.keys(SUBUNIT_FULL).filter((k) => {
+      if (KNOWN_UNMAPPED_SUBUNIT.has(k)) return false;
       if (DERIVED[k] && mapped.has(DERIVED[k])) return false;
       return !mapped.has(k);
     });

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { fetchUnit, mapUnit } from "../src/tools/units.js";
-import { ACTIVE_ASA, ACTIVE_NO_HEADCOUNT, SUBUNIT, DELETED_UNIT, EQUINOR_FULL } from "./fixtures/enheter.js";
+import { ACTIVE_ASA, ACTIVE_NO_HEADCOUNT, SUBUNIT, SUBUNIT_FULL, DELETED_UNIT, EQUINOR_FULL } from "./fixtures/enheter.js";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -37,7 +37,42 @@ describe("[fixture] get_units — resolution without an agent guess", () => {
     if (res.status !== "ok") return;
     expect(res.data.unit_type).toBe("underenhet");
     expect(res.data.overordnetEnhet).toBe("999999991");
-    expect(fetchImpl).toHaveBeenCalledTimes(2); // one extra request, only in this case
+    // 3, not 2: /enheter 404, /underenheter 200, then a live lookup of the PARENT
+    // (999999991) to learn its organisasjonsform — a subunit's own form is never "ENK", so
+    // is_natural_person needs the parent's. Here the mock's catch-all "/enheter/" answers that
+    // lookup with 404 too, which is fine: the parent-lookup failure path is fail-open, not fatal.
+    // See the "subunit of an ENK" test below for the case where it succeeds.
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it("subunit of an ENK: the parent lookup supplies is_natural_person and gates the street address", async () => {
+    // SUBUNIT (not SUBUNIT_FULL) has no street line at all, so gating it would pass trivially
+    // whether or not the fix works. Use SUBUNIT_FULL, which has a real one — Ryggeveien 39.
+    const fetchImpl = router({
+      "/enheter/912595625": [200, { organisasjonsform: { kode: "ENK" } }],
+      "/underenheter/": [200, SUBUNIT_FULL],
+      "/enheter/": [404, {}],
+    });
+    const res = await fetchUnit("990035601", { fetchImpl });
+    expect(res.status).toBe("ok");
+    if (res.status !== "ok") return;
+    expect(res.data.is_natural_person).toBe(true);
+    expect(res.data.beliggenhetsadresse?.adresse).toBeUndefined(); // street line suppressed
+    expect(res.data.beliggenhetsadresse?.kommunenummer).toBe("3103"); // coarse location stays
+    expect(fetchImpl).toHaveBeenCalledTimes(3); // /enheter 404, /underenheter 200, parent 200
+  });
+
+  it("subunit of a company: the parent lookup confirms is_natural_person stays false and the address stays visible", async () => {
+    const fetchImpl = router({
+      "/enheter/912595625": [200, { organisasjonsform: { kode: "AS" } }],
+      "/underenheter/": [200, SUBUNIT_FULL],
+      "/enheter/": [404, {}],
+    });
+    const res = await fetchUnit("990035601", { fetchImpl });
+    expect(res.status).toBe("ok");
+    if (res.status !== "ok") return;
+    expect(res.data.is_natural_person).toBe(false);
+    expect(res.data.beliggenhetsadresse?.adresse).toEqual(["Ryggeveien 39"]);
   });
 
   it("a genuinely unknown orgnr → not_found after both registers", async () => {
@@ -160,5 +195,65 @@ describe("[fixture] ENK street-address gate", () => {
     const u = mapUnit(EQUINOR_FULL, "hovedenhet");
     expect(u.is_natural_person).toBe(false);
     expect(u.forretningsadresse?.adresse).toEqual(["Forusbeen 50"]);
+  });
+});
+
+describe("[fixture] subunit-only attributes", () => {
+  it("exposes oppstartsdato and datoEierskifte from a real /underenheter payload", () => {
+    const u = mapUnit(SUBUNIT_FULL, "underenhet");
+    expect(u.oppstartsdato).toBe("2006-01-01");
+    expect(u.datoEierskifte).toBe("2014-01-01");
+    expect(u.unit_type).toBe("underenhet");
+  });
+
+  // No live subunit sampled this session had nedleggelsesdato set (most are still operating), so
+  // this exercises it via an override rather than a second captured payload — same pattern
+  // field-evidence.test.ts already uses to reach rare states. "2024-01-04" is brreg's own example
+  // value for this field in the live openapi schema, not invented here.
+  it("exposes nedleggelsesdato when the register sets it", () => {
+    const u = mapUnit({ ...SUBUNIT_FULL, nedleggelsesdato: "2024-01-04" }, "underenhet");
+    expect(u.nedleggelsesdato).toBe("2024-01-04");
+  });
+
+  // hjelpeenhetskode is real (schema-confirmed, on both /enheter and /underenheter) but absent
+  // from SUBUNIT_FULL. This value is not invented: captured live 2026-07-21 from a second real
+  // subunit, 973861883 (EQUINOR ASA AVD CCB SOTRA).
+  it("exposes hjelpeenhetskode as an object, not a bare code", () => {
+    const withCode = {
+      ...SUBUNIT_FULL,
+      hjelpeenhetskode: { kode: "52.220", beskrivelse: "Andre tjenester tilknyttet sjøtransport" },
+    };
+    const u = mapUnit(withCode, "underenhet");
+    expect(u.hjelpeenhetskode?.kode).toBe("52.220");
+    expect(u.hjelpeenhetskode?.beskrivelse).toBe("Andre tjenester tilknyttet sjøtransport");
+  });
+});
+
+describe("[fixture] ENK street-address gate — subunits", () => {
+  it("suppresses street lines for a subunit when the PARENT is a natural person", () => {
+    const u = mapUnit(SUBUNIT_FULL, "underenhet", { parentOrganisasjonsform: "ENK" });
+    expect(u.is_natural_person).toBe(true);
+    expect(u.beliggenhetsadresse?.adresse).toBeUndefined();
+    expect(u.beliggenhetsadresse?.kommunenummer).toBe("3103"); // coarse location stays
+  });
+
+  it("returns street lines for a subunit of an ENK when explicitly asked", () => {
+    const u = mapUnit(SUBUNIT_FULL, "underenhet", { parentOrganisasjonsform: "ENK", includeAddresses: true });
+    expect(u.beliggenhetsadresse?.adresse).toEqual(["Ryggeveien 39"]);
+  });
+
+  it("never suppresses street lines for a subunit of a company", () => {
+    const u = mapUnit(SUBUNIT_FULL, "underenhet", { parentOrganisasjonsform: "AS" });
+    expect(u.is_natural_person).toBe(false);
+    expect(u.beliggenhetsadresse?.adresse).toEqual(["Ryggeveien 39"]);
+  });
+
+  // A subunit's own organisasjonsform is never "ENK" (verified live: only AAFY/BEDR exist on
+  // /organisasjonsformer/underenheter). Calling mapUnit() directly, without the parent signal
+  // fetchUnit() supplies, cannot know the parent is an ENK — this is the documented fail-OPEN
+  // limitation, not a silent bug. fetchUnit's own tests prove the live path closes it.
+  it("without parentOrganisasjonsform, a subunit's own payload can never signal is_natural_person", () => {
+    const u = mapUnit(SUBUNIT_FULL, "underenhet");
+    expect(u.is_natural_person).toBe(false);
   });
 });

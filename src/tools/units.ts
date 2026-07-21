@@ -11,7 +11,10 @@ import { buildFieldEvidence, type FieldEvidence, type EvidenceSource } from "../
  * in, so asking the agent to pick would force it to guess a fact it cannot know — and a wrong
  * guess returns a 404 that isn't true. Finding the parent register is a READ, and reads belong
  * tool-side (§4). We try /enheter, fall back to /underenheter on 404, and return `unit_type` as
- * a FIELD. One extra request, only in the subunit case, and no wrong-answer path at all.
+ * a FIELD. One extra request, only in the subunit case, and no wrong-answer path at all. A
+ * resolved subunit costs a SECOND extra request too — to its parent, purely to learn the
+ * parent's organisasjonsform, because a subunit's own is never "ENK" and is_natural_person would
+ * otherwise be silently wrong for every subunit of a sole proprietorship. See MapUnitOpts.
  *
  * The register has THREE states, not two:
  *   active  → 200, full payload
@@ -119,6 +122,18 @@ export interface Unit {
   overordnetEnhet?: string;
 
   /**
+   * Subunit lifecycle — present on /underenheter only; a hovedenhet carries none of these.
+   * Verified against the live Underenhet schema (data.brreg.no/enhetsregisteret/api/dokumentasjon)
+   * and a real payload captured 2026-07-21 (990035601: oppstartsdato + datoEierskifte both
+   * present). nedleggelsesdato is real (schema-confirmed) but rare in the wild — no live sample
+   * this session had it set, since most subunits are still operating.
+   */
+  oppstartsdato?: string;
+  nedleggelsesdato?: string;
+  /** Date the subunit changed owner. Distinct from oppstartsdato — a subunit can outlive several owners. */
+  datoEierskifte?: string;
+
+  /**
    * Full address objects. `kommunenummer`/`poststed` above are kept as flattened conveniences
    * because existing consumers read them — this adds reach without breaking the contract.
    *
@@ -133,6 +148,13 @@ export interface Unit {
   /** Secondary/tertiary industry. The eval found 88.101 as a second code for home nursing — invisible while only naeringskode1 was mapped. */
   naeringskode2?: NaceCode;
   naeringskode3?: NaceCode;
+  /**
+   * Auxiliary-unit code (e.g. a warehouse or a head-office administration function that isn't the
+   * unit's main economic activity). Same shape as a NACE code. Present on BOTH /enheter and
+   * /underenheter in the live schema — not subunit-exclusive — but discovered while auditing
+   * Underenhet for this task; verified live 2026-07-21 on subunit 973861883 (kode 52.220).
+   */
+  hjelpeenhetskode?: NaceCode;
 
   /** Founding date. Core lead-qualification signal; absent from output until now. */
   stiftelsesdato?: string;
@@ -209,10 +231,14 @@ interface RawUnit {
   harRegistrertAntallAnsatte?: boolean;
   slettedato?: string;
   overordnetEnhet?: string;
+  oppstartsdato?: string;
+  nedleggelsesdato?: string;
+  datoEierskifte?: string;
 
   postadresse?: Address;
   naeringskode2?: NaceCode;
   naeringskode3?: NaceCode;
+  hjelpeenhetskode?: NaceCode;
   stiftelsesdato?: string;
   registreringsdatoEnhetsregisteret?: string;
   registreringsdatoForetaksregisteret?: string;
@@ -255,11 +281,23 @@ const gateAddress = (a: Address | undefined, natural: boolean, include: boolean)
 export interface MapUnitOpts {
   /** Unlock street-level address lines for a natural person (ENK). Defaults false. */
   includeAddresses?: boolean;
+  /**
+   * The PARENT enhet's organisasjonsform.kode, when mapping an underenhet. A subunit's OWN
+   * organisasjonsform is never "ENK" — /enhetsregisteret/api/organisasjonsformer/underenheter
+   * lists exactly two codes, AAFY and BEDR (verified live) — so is_natural_person is undecidable
+   * from a subunit payload alone. A sole proprietorship's subunit is exactly as person-shaped as
+   * its parent: verified live 2026-07-21, ENK 934551435 ("----ADVOKATFIRMAET CATO MYHRE") has
+   * subunit 934551524 with a real street address (Grimelundshaugen 33) and organisasjonsform
+   * BEDR — nothing in the subunit's own payload would have gated it. fetchUnit supplies this
+   * from one extra live lookup on the subunit path; a caller of mapUnit() directly may omit it,
+   * in which case the gate fails OPEN (documented and tested — see units.test.ts).
+   */
+  parentOrganisasjonsform?: string;
 }
 
 export function mapUnit(raw: RawUnit, unitType: UnitType, opts: MapUnitOpts = {}): Unit {
   const addr = raw.forretningsadresse ?? raw.beliggenhetsadresse;
-  const natural = isNaturalPerson(raw.organisasjonsform?.kode);
+  const natural = isNaturalPerson(raw.organisasjonsform?.kode) || isNaturalPerson(opts.parentOrganisasjonsform);
   const includeAddresses = opts.includeAddresses ?? false;
   // Captured ONCE per call, not per field — per-field timestamps would imply the fields were
   // read at different moments, when in fact there is one HTTP response, read once.
@@ -289,12 +327,16 @@ export function mapUnit(raw: RawUnit, unitType: UnitType, opts: MapUnitOpts = {}
     hjemmeside: raw.hjemmeside,
     slettedato: raw.slettedato,
     overordnetEnhet: raw.overordnetEnhet,
+    oppstartsdato: raw.oppstartsdato,
+    nedleggelsesdato: raw.nedleggelsesdato,
+    datoEierskifte: raw.datoEierskifte,
 
     forretningsadresse: gateAddress(raw.forretningsadresse, natural, includeAddresses),
     beliggenhetsadresse: gateAddress(raw.beliggenhetsadresse, natural, includeAddresses),
     postadresse: gateAddress(raw.postadresse, natural, includeAddresses),
     naeringskode2: raw.naeringskode2,
     naeringskode3: raw.naeringskode3,
+    hjelpeenhetskode: raw.hjelpeenhetskode,
     stiftelsesdato: raw.stiftelsesdato,
     registreringsdatoEnhetsregisteret: raw.registreringsdatoEnhetsregisteret,
     registreringsdatoForetaksregisteret: raw.registreringsdatoForetaksregisteret,
@@ -343,7 +385,24 @@ export async function fetchUnit(ref: string, deps: UnitsDeps = {}, opts: MapUnit
         message: `Unit was dissolved (slettet) on ${res.data.slettedato}. It is not an active company.`,
       };
     }
-    return { status: "ok", data: mapUnit(res.data, unitType, opts) };
+
+    let mapOpts = opts;
+    if (unitType === "underenhet" && res.data.overordnetEnhet) {
+      // A subunit's own organisasjonsform is never "ENK" (only AAFY/BEDR exist), so
+      // is_natural_person cannot be decided from this payload alone — see MapUnitOpts.
+      // One extra live GET, only on this branch, to ask the parent. Not fatal if it fails: we
+      // proceed without the signal rather than failing the whole subunit lookup over a secondary
+      // read (a network blip on the parent must not break the child).
+      const parent = await brregGet<{ organisasjonsform?: { kode?: string } }>(
+        buildUrl(`/enhetsregisteret/api/enheter/${seg(res.data.overordnetEnhet)}`),
+        { fetchImpl: deps.fetchImpl },
+      );
+      if (parent.status === "ok") {
+        mapOpts = { ...opts, parentOrganisasjonsform: parent.data.organisasjonsform?.kode };
+      }
+    }
+
+    return { status: "ok", data: mapUnit(res.data, unitType, mapOpts) };
   };
 
   const main = await tryOne(`/enhetsregisteret/api/enheter/${seg(ref)}`, "hovedenhet");

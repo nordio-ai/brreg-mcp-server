@@ -173,3 +173,77 @@ export const EQUINOR_FULL = {
   },
   respons_klasse: "Enhet",
 };
+
+/**
+ * Full live payload for a real subunit (990035601, "1 PLUSS 1 BO OG OMSORGSBASER AS" — a care-home
+ * operator's branch, not a person), captured 2026-07-21 via:
+ *   curl -s https://data.brreg.no/enhetsregisteret/api/underenheter/990035601
+ * Chosen over the brief's own `size=1` sample (which returned only 12 of the ~21 fields
+ * /underenheter can carry) by scanning ~4,100 live subunits for the richest single real record —
+ * this one is the only one sampled carrying BOTH oppstartsdato and datoEierskifte together, which
+ * this task needs to prove mapped. Like EQUINOR_FULL, this is used for coverage/parity, not a
+ * single-trap assertion — SUBUNIT above still owns that job and is untouched.
+ *
+ * What it does NOT carry — nedleggelsesdato and hjelpeenhetskode — are still real, schema-verified
+ * Underenhet fields (data.brreg.no/enhetsregisteret/api/dokumentasjon); no live subunit sampled
+ * this session had either set (nedleggelsesdato because it's still operating; hjelpeenhetskode is
+ * simply uncommon). Both are mapped in src/tools/units.ts and covered by their own tests in
+ * units.test.ts using a synthetic override on this fixture — see the doc comments there for the
+ * source of each override value.
+ */
+export const SUBUNIT_FULL = {
+  organisasjonsnummer: "990035601",
+  navn: "1 PLUSS 1 BO OG OMSORGSBASER AS",
+  organisasjonsform: {
+    kode: "BEDR",
+    beskrivelse: "Underenhet til næringsdrivende og offentlig forvaltning",
+    _links: {
+      self: {
+        href: "https://data.brreg.no/enhetsregisteret/api/organisasjonsformer/BEDR",
+      },
+    },
+  },
+  historiskeNavn: [
+    {
+      navn: "1 PLUSS 1 ETTERVERN AS",
+      fraDato: "2006-07-05 20:18:31",
+      tilDato: "2006-09-19 20:10:16",
+    },
+  ],
+  hjemmeside: "1pluss1.no",
+  postadresse: {
+    land: "Norge",
+    landkode: "NO",
+    postnummer: "1520",
+    poststed: "MOSS",
+    adresse: ["Postboks 2005"],
+    kommune: "MOSS",
+    kommunenummer: "3103",
+  },
+  registreringsdatoEnhetsregisteret: "2006-07-05",
+  registrertIMvaregisteret: false,
+  naeringskode1: {
+    kode: "88.991",
+    beskrivelse: "Barneverntjenester",
+  },
+  antallAnsatte: 5,
+  harRegistrertAntallAnsatte: true,
+  overordnetEnhet: "912595625",
+  registreringsdatoAntallAnsatteEnhetsregisteret: "2025-12-11",
+  registreringsdatoAntallAnsatteNAVAaregisteret: "2025-12-10",
+  epostadresse: "post@1pluss1.no",
+  telefon: "69 79 22 00",
+  mobil: "97071930",
+  oppstartsdato: "2006-01-01",
+  datoEierskifte: "2014-01-01",
+  beliggenhetsadresse: {
+    land: "Norge",
+    landkode: "NO",
+    postnummer: "1523",
+    poststed: "MOSS",
+    adresse: ["Ryggeveien 39"],
+    kommune: "MOSS",
+    kommunenummer: "3103",
+  },
+  respons_klasse: "Underenhet",
+};
