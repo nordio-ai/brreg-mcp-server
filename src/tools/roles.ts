@@ -120,7 +120,12 @@ export function looksLikeFnr(value: string): boolean {
   return (k1 === 11 ? 0 : k1) === d[9] && (k2 === 11 ? 0 : k2) === d[10];
 }
 
-/** Recursive value-shape scan. Catches an fnr under any key, including one brreg invents tomorrow. */
+/**
+ * Recursive value-shape scan. Catches an fnr under any key, including one brreg invents tomorrow.
+ * Only descends into strings, arrays, and objects — a numeric fnr would pass through unscanned.
+ * No live field is numeric today (rekkefolge is a small int, not fnr-shaped), but a future numeric
+ * field would silently bypass this guard; widen the type check here if one is ever added.
+ */
 export function containsFnrShape(value: unknown): boolean {
   if (typeof value === "string") return looksLikeFnr(value);
   if (Array.isArray(value)) return value.some(containsFnrShape);
@@ -204,7 +209,12 @@ export async function fetchRoles(
   // The runtime tripwire. The allowlist in mapRoles() is the primary defence — it only ever copies
   // named fields through — but this catches the case the allowlist can't: an allowlisted field
   // (a name, an org name) legitimately containing a value that happens to be fnr-shaped, whether
-  // from upstream data corruption or a future brreg change. Fails THIS ITEM closed rather than
+  // from upstream data corruption or a future brreg change. A legitimate value can't trip it:
+  // looksLikeFnr() anchors ^\d{11}$, so it only matches a string that IS 11 digits end to end — a
+  // substring never matches ("Firma 01017012343 AS" is not a hit). The only plausible carrier in
+  // this mapped output is organisation.navn, and foretaksnavneloven § 2-1 REQUIRES a registered
+  // foretaksnavn to contain at least three letters of the Norwegian alphabet, so an all-digit
+  // company name is not lawfully registrable in the first place. Fails THIS ITEM closed rather than
   // stripping just the offending value: once the shape has been seen, nothing else in the payload
   // is more trustworthy, and fanOut() already makes one bad item never fail the whole call.
   if (containsFnrShape(data)) {
